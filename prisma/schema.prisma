@@ -46,3 +46,10 @@ model Payment {
   @@index([merchantId, createdAt])
   @@index([status])
 }
+
+/// Site settings editable in /admin (X link, token contract address, ...).
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

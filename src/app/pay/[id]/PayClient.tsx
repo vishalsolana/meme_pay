@@ -236,6 +236,10 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
                   <span className="font-medium">exactly {payment.amountUsdc} USDC</span>
                 </div>
                 <div className="flex justify-between">
+                  <span>Meme Pay fee</span>
+                  <span className="font-medium text-emerald-600">0%</span>
+                </div>
+                <div className="flex justify-between">
                   <span>Network fee</span>
                   {opts?.sponsored ? (
                     <span className="font-medium text-emerald-600">Free · paid by Meme Pay</span>

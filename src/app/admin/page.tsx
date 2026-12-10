@@ -8,6 +8,8 @@ import { createChainReader } from "@/lib/chain";
 import { gasWalletStatus } from "@/lib/gasWallet";
 import { explorerUrl, fmtDate, short, Stat, StatusBadge } from "@/components/ui";
 import { AdminLogin, AdminLogout } from "./AdminLogin";
+import { SettingsForm } from "./SettingsForm";
+import { getSiteSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Admin · Meme Pay", robots: { index: false, follow: false } };
@@ -26,10 +28,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   const sp = await searchParams;
   const { SOLANA_CLUSTER: cluster } = getConfig();
-  const [{ stats, merchants }, payments, gas] = await Promise.all([
+  const [{ stats, merchants }, payments, gas, site] = await Promise.all([
     getAdminOverview(),
     getAdminPayments(sp),
     gasWalletStatus(createChainReader()).catch((e) => ({ configured: false as const, error: `RPC error: ${(e as Error).message}` })),
+    getSiteSettings(),
   ]);
   const href = (patch: Search) => {
     const next = { ...sp, ...patch };
@@ -55,6 +58,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <Stat label="Payments" value={stats.payments} sub={`${stats.PENDING} pending · ${stats.EXPIRED} expired`} />
         <Stat label="Merchants" value={stats.merchants} />
       </section>
+
+      <SettingsForm initial={site} />
 
       <section className={`rounded-2xl border p-4 ${gas.configured && gas.active ? "border-emerald-200 bg-emerald-50" : "border-amber-300 bg-amber-50"}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">

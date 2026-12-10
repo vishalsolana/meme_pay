@@ -1,5 +1,10 @@
 import Link from "next/link";
 import { PhoneDemo } from "@/components/landing/PhoneDemo";
+import { CopyButton } from "@/components/landing/CopyButton";
+import { getSiteSettings, pumpFunUrl } from "@/lib/settings";
+
+// X link and token CA are edited in /admin, so this page reads them on each request.
+export const dynamic = "force-dynamic";
 
 const TOKENS = ["BONK", "WIF", "SOL", "JUP", "POPCAT", "pump.fun coins", "USDC", "MEW", "PENGU", "TRUMP", "any SPL token", "Token-2022"];
 
@@ -43,6 +48,10 @@ const FEATURES = [
 
 const FAQ = [
   {
+    q: "Are there any fees?",
+    a: "Meme Pay charges 0%: the merchant receives the full amount and the customer pays no Meme Pay fee. We also pay the Solana network fee for every payment, so customers don't even need SOL. Like on any exchange, the swap price includes the liquidity pool's own small fee, and a wallet that has never held USDC pays a one-time account deposit (it stays in their account).",
+  },
+  {
     q: "Does the merchant need to hold memecoins?",
     a: "No. The merchant only ever receives USDC, a dollar stablecoin. The swap happens inside the customer's transaction.",
   },
@@ -64,9 +73,46 @@ const FAQ = [
   },
 ];
 
-export default function Home() {
+function XIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="h-4 w-4 fill-current">
+      <path d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.78L17.75 3Zm-1.08 16.2h1.7L7.4 4.72H5.58l11.09 14.48Z" />
+    </svg>
+  );
+}
+
+function XLink({ href, className = "" }: { href: string; className?: string }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" aria-label="Meme Pay on X" className={className}>
+      <XIcon />
+    </a>
+  );
+}
+
+export default async function Home() {
+  const site = await getSiteSettings();
+  const ticker = site.tokenSymbol ? `$${site.tokenSymbol}` : "Token";
   return (
     <div className="bg-zinc-950 text-white">
+      {/* ---------- Token CA bar ---------- */}
+      <div className="relative z-10 border-b border-white/10 bg-gradient-to-r from-violet-950 via-fuchsia-950 to-violet-950">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-5 py-2 text-sm">
+          <span className="font-semibold text-amber-300">{ticker}</span>
+          {site.tokenCa ? (
+            <>
+              <span className="text-zinc-400">CA:</span>
+              <code className="max-w-[46vw] truncate font-mono text-zinc-100 sm:max-w-none" title={site.tokenCa}>{site.tokenCa}</code>
+              <CopyButton text={site.tokenCa} className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-medium hover:bg-white/20" />
+              <a href={pumpFunUrl(site.tokenCa)} target="_blank" rel="noreferrer" className="text-xs text-emerald-300 hover:underline">
+                pump.fun ↗
+              </a>
+            </>
+          ) : (
+            <span className="text-zinc-300">CA: coming soon on pump.fun</span>
+          )}
+        </div>
+      </div>
+
       {/* ---------- Hero ---------- */}
       <header className="relative overflow-hidden">
         <div className="mp-grid absolute inset-0" />
@@ -81,17 +127,23 @@ export default function Home() {
           <div className="hidden items-center gap-7 text-sm text-zinc-400 md:flex">
             <a href="#how" className="hover:text-white">How it works</a>
             <a href="#features" className="hover:text-white">Why Meme Pay</a>
+            <a href="#token" className="hover:text-white">{ticker}</a>
             <a href="#faq" className="hover:text-white">FAQ</a>
           </div>
-          <Link href="/merchant" className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200">
-            Merchant login
-          </Link>
+          <div className="flex items-center gap-2">
+            {site.twitterUrl && (
+              <XLink href={site.twitterUrl} className="grid h-9 w-9 place-items-center rounded-full border border-white/15 text-white hover:bg-white/10" />
+            )}
+            <Link href="/merchant" className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200">
+              Merchant login
+            </Link>
+          </div>
         </nav>
 
         <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-5 pt-10 pb-24 md:grid-cols-[1.1fr_1fr] md:pt-16">
           <div>
             <div className="mp-rise inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-zinc-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Live on Solana
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Live on Solana · <b className="text-emerald-300">0% fees</b>
             </div>
             <h1 className="mp-rise mt-5 text-5xl font-bold leading-[1.05] tracking-tight [animation-delay:.08s] md:text-7xl">
               They pay in{" "}
@@ -115,9 +167,9 @@ export default function Home() {
               </a>
             </div>
             <div className="mp-rise mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-zinc-500 [animation-delay:.32s]">
+              <span>✓ 0% Meme Pay fee</span>
+              <span>✓ No SOL needed: we pay the gas</span>
               <span>✓ Non-custodial</span>
-              <span>✓ No private keys, ever</span>
-              <span>✓ Settles in seconds</span>
             </div>
           </div>
           <PhoneDemo />
@@ -134,6 +186,34 @@ export default function Home() {
           </div>
         </div>
       </header>
+
+      {/* ---------- Zero fees ---------- */}
+      <section className="relative overflow-hidden border-b border-white/10">
+        <div className="mp-glow absolute left-1/2 top-10 h-72 w-[700px] -translate-x-1/2 rounded-full bg-emerald-500/15 blur-3xl" />
+        <div className="relative mx-auto max-w-6xl px-5 py-24 text-center">
+          <p className="text-sm font-semibold tracking-widest text-emerald-400 uppercase">Zero fees</p>
+          <h2 className="mx-auto mt-3 max-w-3xl text-4xl font-bold tracking-tight md:text-6xl">
+            Zero fees. Zero SOL. <span className="text-zinc-500">Zero headaches.</span>
+          </h2>
+          <div className="mt-12 grid gap-5 md:grid-cols-3">
+            {[
+              ["0%", "Meme Pay fee", "Merchants keep 100% of every sale. Customers pay no Meme Pay fee."],
+              ["$0", "Network fee", "We pay the Solana gas on every payment, from our own wallet."],
+              ["0 SOL", "Needed to pay", "Hold only BONK, WIF or a pump.fun coin? That's enough to pay."],
+            ].map(([big, title, body]) => (
+              <div key={title} className="rounded-3xl border border-emerald-400/20 bg-gradient-to-b from-emerald-400/10 to-transparent p-8">
+                <div className="bg-gradient-to-r from-emerald-300 to-teal-200 bg-clip-text text-6xl font-black text-transparent">{big}</div>
+                <div className="mt-3 text-lg font-semibold">{title}</div>
+                <p className="mt-2 text-zinc-400">{body}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mx-auto mt-6 max-w-2xl text-xs text-zinc-500">
+            Swap prices include the liquidity pool&apos;s own small fee, as on any exchange. A wallet that has never held USDC
+            pays a one-time account deposit, which stays in that wallet&apos;s account.
+          </p>
+        </div>
+      </section>
 
       {/* ---------- How it works ---------- */}
       <section id="how" className="mx-auto max-w-6xl scroll-mt-10 px-5 py-24">
@@ -222,6 +302,36 @@ export default function Home() {
         </div>
       </section>
 
+      {/* ---------- Token ---------- */}
+      <section id="token" className="scroll-mt-10 border-t border-white/10">
+        <div className="mx-auto max-w-4xl px-5 py-24 text-center">
+          <p className="text-sm font-semibold tracking-widest text-amber-300 uppercase">{ticker}</p>
+          <h2 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">The Meme Pay token</h2>
+          <div className="mx-auto mt-8 max-w-2xl rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+            <div className="text-xs tracking-widest text-zinc-500 uppercase">Contract address (CA)</div>
+            {site.tokenCa ? (
+              <>
+                <code className="mt-2 block font-mono text-sm break-all text-zinc-100 md:text-base">{site.tokenCa}</code>
+                <div className="mt-5 flex flex-wrap justify-center gap-3">
+                  <CopyButton text={site.tokenCa} label="Copy CA" className="rounded-xl bg-white px-5 py-2.5 font-semibold text-zinc-950 hover:bg-zinc-200" />
+                  <a href={pumpFunUrl(site.tokenCa)} target="_blank" rel="noreferrer" className="rounded-xl bg-emerald-500 px-5 py-2.5 font-semibold text-zinc-950 hover:bg-emerald-400">
+                    View on pump.fun ↗
+                  </a>
+                </div>
+                <p className="mt-4 text-xs text-zinc-500">Always check the CA matches this page before buying.</p>
+              </>
+            ) : (
+              <p className="mt-3 text-lg text-zinc-300">Coming soon on pump.fun. Follow us on X to catch the launch.</p>
+            )}
+            {site.twitterUrl && (
+              <a href={site.twitterUrl} target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 rounded-xl border border-white/15 px-5 py-2.5 font-semibold hover:bg-white/5">
+                <XIcon /> Follow on X
+              </a>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* ---------- FAQ ---------- */}
       <section id="faq" className="scroll-mt-10 border-t border-white/10">
         <div className="mx-auto max-w-3xl px-5 py-24">
@@ -258,7 +368,10 @@ export default function Home() {
             <img src="/icon.svg" alt="" className="h-6 w-6" /> Meme Pay
           </div>
           <div>Swaps routed by Jupiter · Built on Solana</div>
-          <Link href="/merchant" className="hover:text-white">Merchant panel</Link>
+          <div className="flex items-center gap-4">
+            {site.twitterUrl && <XLink href={site.twitterUrl} className="hover:text-white" />}
+            <Link href="/merchant" className="hover:text-white">Merchant panel</Link>
+          </div>
         </div>
       </footer>
     </div>

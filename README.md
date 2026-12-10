@@ -23,6 +23,10 @@ A Solana payment app: the customer pays with a Solana token, and the merchant re
   paid volume overall and for the last 24 h, with Solscan links. Protected by `ADMIN_PASSWORD` (12+ characters;
   empty turns `/admin` off). Login sets a signed, HttpOnly, SameSite=Strict cookie valid for 12 h; changing the
   password logs every admin session out; 5 wrong attempts lock that IP out for 15 minutes. Both pages are `noindex`.
+- **Website settings (in `/admin`)**: the X (Twitter) link shown in the site header/footer, and the token
+  contract address (CA) + ticker shown in a bar at the top of the home page and in a token section (copy
+  button, pump.fun link). Empty CA shows "coming soon". Stored in the `Setting` table, validated (X links
+  must be https://x.com/... or twitter.com; the CA must be a Solana address) and live within ~5 seconds.
 
 ## Gas wallet: customers pay no network fee
 
@@ -234,7 +238,7 @@ wallet's shop chosen by `X-Merchant-Id`.
 ## Tests
 
 ```bash
-npm test        # 81 unit tests; the chain, Jupiter and database are mocked
+npm test        # 85 unit tests; the chain, Jupiter and database are mocked
 npm run lint    # TypeScript check
 ```
 
@@ -245,6 +249,7 @@ The tests cover:
 - **Verifier:** accepts exact payments and overpayment; rejects underpayment, failed transactions, the wrong wallet, a fake mint, and a missing reference.
 - **Gas wallet:** fee payer and signatures, account funding rewritten to the gas wallet (but not wrapped SOL), rent repaid in USDC, zero-SOL customers, priority fee cap, low balance / missing USDC account / per-wallet limit.
 - **Merchant wallet login:** valid signature, wrong wallet, wrong message, one-time and 5-minute challenges, forged/expired sessions, secret rotation, cookie parsing.
+- **Site settings:** X link/handle normalisation, non-X and non-https links rejected, CA and ticker validation.
 - **Admin auth:** wrong passwords, lockout, forged or expired sessions, password change, admin off.
 - **Jupiter client:** quote sharing, fallback to the public API when rate-limited, no caching of failures, token info cache.
 - **Solana Pay endpoint:** GET, POST and CORS; error messages; expired and already-paid payments.
