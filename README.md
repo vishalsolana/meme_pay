@@ -9,6 +9,18 @@ A Solana payment app: the customer pays with a Solana token, and the merchant re
 
 <img src="docs/pay-page.png" width="280" alt="Payment page on a phone">
 
+## Merchant panel and admin
+
+- **`/merchant`**: a shop signs up with its name and Solana wallet address (public address only) and gets a
+  **dashboard key** (`mp_…`), shown once. That key is the login; only its SHA-256 hash is stored, and it can only
+  create payment links to the shop's own wallet, never move funds. In the panel the merchant creates a payment link
+  (amount in USD, optional label), gets a QR code and a link to share, and sees every payment with live status
+  (open links are checked on-chain every 5 s while the panel is open) plus totals.
+- **`/admin`**: all merchants, all payments (filter by status or merchant, search by id, signature, payer or label),
+  paid volume overall and for the last 24 h, with Solscan links. Protected by `ADMIN_PASSWORD` (12+ characters;
+  empty turns `/admin` off). Login sets a signed, HttpOnly, SameSite=Strict cookie valid for 12 h; changing the
+  password logs every admin session out; 5 wrong attempts lock that IP out for 15 minutes. Both pages are `noindex`.
+
 ## Paying with any token (Step 2)
 
 1. The customer opens the payment page. Scanning the **phone camera QR** opens it inside Phantom.
@@ -142,6 +154,7 @@ npm run dev               # http://localhost:3200
 | `MAX_PRIORITY_FEE_MICROLAMPORTS` | Cap on the priority fee |
 | `PAYMENT_TTL_MINUTES` | How long a payment QR stays valid (default 15) |
 | `ENABLE_DRY_RUN_API` | Expose `POST /api/tx/<id>/simulate` (default `false`) |
+| `ADMIN_PASSWORD` | Password for `/admin`, 12+ characters. Empty = admin off |
 | `JUPITER_API_URL` | Default `https://lite-api.jup.ag` (keyless). Use `https://api.jup.ag` together with `JUPITER_API_KEY` |
 | `JUPITER_API_KEY` | Optional, from portal.jup.ag; sent as `x-api-key` |
 | `SLIPPAGE_BPS` | Max slippage in basis points (default 100 = 1%) |
@@ -166,14 +179,17 @@ curl -X POST $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>" \
 # 3. Status (public, verifies on-chain before saying PAID)
 curl $APP_URL/api/payments/<id>
 
-# 4. List your payments
+# 4. List your payments (also checks the newest open ones on-chain)
 curl $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>"
+
+# 5. Your shop and totals
+curl $APP_URL/api/merchants/me -H "authorization: Bearer <dashboardKey>"
 ```
 
 ## Tests
 
 ```bash
-npm test        # 53 unit tests; the chain, Jupiter and database are mocked
+npm test        # 63 unit tests; the chain, Jupiter and database are mocked
 npm run lint    # TypeScript check
 ```
 
@@ -182,6 +198,8 @@ The tests cover:
 - **Amount parsing.**
 - **Transaction builder:** instruction order, exact amount, reference attached read-only, a single signer, size under 1232 bytes, merchant account creation, insufficient USDC or SOL, bad input.
 - **Verifier:** accepts exact payments and overpayment; rejects underpayment, failed transactions, the wrong wallet, a fake mint, and a missing reference.
+- **Admin auth:** wrong passwords, lockout, forged or expired sessions, password change, admin off.
+- **Jupiter client:** quote sharing, fallback to the public API when rate-limited, no caching of failures, token info cache.
 - **Solana Pay endpoint:** GET, POST and CORS; error messages; expired and already-paid payments.
 
 ## Dry run (simulate without sending)

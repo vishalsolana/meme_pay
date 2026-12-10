@@ -22,6 +22,11 @@ const schema = z.object({
   MAX_TOKENS_TO_QUOTE: z.coerce.number().int().min(1).max(30).default(8),
   /** Expose POST /api/tx/[id]/simulate. Each call costs RPC credits, so off by default. */
   ENABLE_DRY_RUN_API: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  /** Password for /admin. Leave empty to turn the admin panel off. At least 12 characters. */
+  ADMIN_PASSWORD: z
+    .string()
+    .default("")
+    .refine((v) => v === "" || v.length >= 12, "must be at least 12 characters (or empty to disable /admin)"),
 });
 
 export type AppConfig = z.infer<typeof schema>;

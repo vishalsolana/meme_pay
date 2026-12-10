@@ -49,6 +49,31 @@ export async function authenticateMerchant(authHeader: string | null): Promise<M
 
 export const publicMerchant = (m: Merchant) => ({ id: m.id, name: m.name, wallet: m.wallet });
 
+/** Totals for the merchant panel. */
+export async function merchantSummary(merchant: Merchant) {
+  const db = getDb();
+  const dayAgo = new Date(Date.now() - 24 * 3600_000);
+  const [paid, paid24h, pending] = await Promise.all([
+    db.payment.aggregate({ where: { merchantId: merchant.id, status: "PAID" }, _sum: { amountUsdc: true }, _count: { _all: true } }),
+    db.payment.aggregate({
+      where: { merchantId: merchant.id, status: "PAID", paidAt: { gte: dayAgo } },
+      _sum: { amountUsdc: true },
+      _count: { _all: true },
+    }),
+    db.payment.count({ where: { merchantId: merchant.id, status: "PENDING", expiresAt: { gt: new Date() } } }),
+  ]);
+  return {
+    merchant: publicMerchant(merchant),
+    stats: {
+      paidCount: paid._count._all,
+      paidVolume: formatUsdc(paid._sum.amountUsdc ?? 0n),
+      paid24hCount: paid24h._count._all,
+      paid24hVolume: formatUsdc(paid24h._sum.amountUsdc ?? 0n),
+      pending,
+    },
+  };
+}
+
 // ---------- Payments ----------
 
 export async function createPayment(merchant: Merchant, input: { amount?: unknown; currency?: unknown; label?: unknown }) {
@@ -88,7 +113,25 @@ export async function getPaymentWithMerchant(id: string) {
   return payment;
 }
 
+/** How many open payments one list request checks on-chain (each check is throttled per payment anyway). */
+const MAX_LIST_REFRESHES = 5;
+
 export async function listPayments(merchant: Merchant, limit = 50) {
+  // Open payments only flip to PAID when someone checks the chain. The customer's page does,
+  // but it may be closed already, so the merchant's list checks the most recent open ones too.
+  const open = await getDb().payment.findMany({
+    where: {
+      merchantId: merchant.id,
+      OR: [{ status: "PENDING" }, { status: "EXPIRED", expiresAt: { gt: new Date(Date.now() - LATE_PAYMENT_GRACE_MS) } }],
+    },
+    orderBy: { createdAt: "desc" },
+    take: MAX_LIST_REFRESHES,
+    select: { id: true },
+  });
+  await Promise.all(
+    open.map((p) => refreshPaymentStatus(p.id).catch((e) => console.warn(`[payment ${p.id}] refresh failed`, e))),
+  );
+
   const rows = await getDb().payment.findMany({
     where: { merchantId: merchant.id },
     orderBy: { createdAt: "desc" },

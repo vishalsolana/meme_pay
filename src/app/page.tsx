@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export default function Home() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
@@ -6,7 +8,9 @@ export default function Home() {
       <p className="text-zinc-600">
         Customers pay with Solana tokens. Merchants receive an exact amount of USDC, in one atomic transaction.
       </p>
-      <p className="text-sm text-zinc-500">Merchant dashboard coming in step 4. For now, create payments through the API (see README).</p>
+      <Link href="/merchant" className="rounded-xl bg-violet-600 py-3 text-center font-medium text-white">
+        Merchant panel: create a payment link
+      </Link>
     </main>
   );
 }
