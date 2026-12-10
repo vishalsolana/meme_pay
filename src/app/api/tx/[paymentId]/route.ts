@@ -1,12 +1,11 @@
 // Solana Pay transaction request endpoint.
 // Spec: https://docs.solanapay.com/spec#specification-transaction-request
-import { PublicKey } from "@solana/web3.js";
+// Optional ?mint=<token> picks the token to pay with (set by our pay page). Without it, a QR
+// scanned in a wallet pays with USDC if the wallet has enough, otherwise with its best token.
 import { getConfig } from "@/lib/config";
-import { createChainReader } from "@/lib/chain";
 import { CORS_HEADERS, errorResponse, json, readJson } from "@/lib/http";
-import { assertPayable, getPaymentWithMerchant, parsePublicKey } from "@/lib/payments";
-import { buildUsdcPaymentTx } from "@/lib/tx/buildUsdcPayment";
-import { formatUsdc } from "@/lib/amount";
+import { getPaymentWithMerchant, parsePublicKey } from "@/lib/payments";
+import { buildCheckoutTransaction, mintFromRequest } from "@/lib/checkout";
 
 export const dynamic = "force-dynamic";
 
@@ -31,27 +30,10 @@ export async function GET(_req: Request, { params }: Ctx) {
 export async function POST(req: Request, { params }: Ctx) {
   try {
     const { paymentId } = await params;
+    const mint = mintFromRequest(req);
     const payer = parsePublicKey((await readJson(req)).account, "account");
-    const payment = await getPaymentWithMerchant(paymentId);
-    assertPayable(payment);
-
-    const { transaction } = await buildUsdcPaymentTx({
-      payer,
-      merchant: new PublicKey(payment.merchant.wallet),
-      usdcMint: new PublicKey(getConfig().USDC_MINT),
-      amount: payment.amountUsdc,
-      reference: new PublicKey(payment.reference),
-      chain: createChainReader(),
-    });
-
-    return json(
-      {
-        transaction: Buffer.from(transaction.serialize()).toString("base64"),
-        message: `Pay ${formatUsdc(payment.amountUsdc)} USDC to ${payment.merchant.name}`,
-      },
-      200,
-      CORS_HEADERS,
-    );
+    const { built, message } = await buildCheckoutTransaction(paymentId, payer, mint);
+    return json({ transaction: Buffer.from(built.transaction.serialize()).toString("base64"), message }, 200, CORS_HEADERS);
   } catch (e) {
     return errorResponse(e, CORS_HEADERS);
   }

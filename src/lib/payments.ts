@@ -115,6 +115,8 @@ export function publicPayment(p: Payment, m: Merchant) {
     expiresAt: p.expiresAt.toISOString(),
     createdAt: p.createdAt.toISOString(),
     payUrl: `${APP_URL}/pay/${p.id}`,
+    /** Opens the pay page inside Phantom's browser (wallet already there), where the customer picks a token. */
+    phantomUrl: `https://phantom.app/ul/browse/${encodeURIComponent(`${APP_URL}/pay/${p.id}`)}?ref=${encodeURIComponent(APP_URL)}`,
     solanaPayUrl: encodeURL({ link: new URL(`${APP_URL}/api/tx/${p.id}`) }).toString(),
   };
 }

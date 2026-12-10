@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VersionedTransaction } from "@solana/web3.js";
 import { decodeTransferCheckedInstruction } from "@solana/spl-token";
 import { TransactionMessage } from "@solana/web3.js";
-import { USDC, ata, mockChain, newKey } from "./helpers";
+import { BONK, JUPITER_PROGRAM, USDC, ata, mockChain, mockJupiter, newKey } from "./helpers";
 
 const merchant = newKey();
 const reference = newKey();
@@ -21,18 +21,27 @@ vi.mock("@/lib/payments", async (orig) => {
   const actual = await orig<typeof import("@/lib/payments")>();
   return { ...actual, getPaymentWithMerchant: vi.fn(async () => payment) };
 });
-vi.mock("@/lib/chain", () => ({
+vi.mock("@/lib/chain", async (orig) => ({
+  ...(await orig<typeof import("@/lib/chain")>()),
   createChainReader: () =>
     mockChain({
       tokens: new Map([[ata(payer).toBase58(), 3_000_000n]]),
       lamports: new Map([[payer.toBase58(), 1e9]]),
+      wallet: [
+        { mint: USDC.toBase58(), amount: 3_000_000n, decimals: 6 },
+        { mint: BONK, amount: 10n ** 12n, decimals: 5 },
+      ],
     }),
+}));
+vi.mock("@/lib/jupiter", async (orig) => ({
+  ...(await orig<typeof import("@/lib/jupiter")>()),
+  createJupiterClient: () => mockJupiter({ rates: { [BONK]: 0.019 }, meta: { [BONK]: { symbol: "Bonk", decimals: 5, usdPrice: 0.0000019 } } }).client,
 }));
 
 const { GET, POST, OPTIONS } = await import("@/app/api/tx/[paymentId]/route");
 const ctx = { params: Promise.resolve({ paymentId: "pay_1" }) };
-const post = (body: unknown) =>
-  POST(new Request("http://x/api/tx/pay_1", { method: "POST", body: JSON.stringify(body) }), ctx);
+const post = (body: unknown, query = "") =>
+  POST(new Request(`http://x/api/tx/pay_1${query}`, { method: "POST", body: JSON.stringify(body) }), ctx);
 
 beforeEach(() => {
   process.env.APP_URL = "https://pay.example.com";
@@ -73,6 +82,30 @@ describe("Solana Pay transaction request API", () => {
     expect(transfer.keys.multiSigners.some((k) => k.pubkey.equals(reference))).toBe(true);
   });
 
+  it("POST ?mint=<BONK> returns one transaction that swaps BONK and pays the merchant exactly", async () => {
+    const res = await post({ account: payer.toBase58() }, `?mint=${BONK}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.message).toMatch(/^Pay 2.50 USDC to Chai Stall with ~[\d,]+ Bonk$/);
+    const msg = TransactionMessage.decompile(VersionedTransaction.deserialize(Buffer.from(body.transaction, "base64")).message);
+    expect(msg.instructions.map((i) => i.programId.toBase58())).toContain(JUPITER_PROGRAM);
+    const transfer = decodeTransferCheckedInstruction(msg.instructions.at(-1)!);
+    expect(transfer.data.amount).toBe(2_500_000n);
+    expect(transfer.keys.destination.pubkey.equals(ata(merchant))).toBe(true);
+    expect(transfer.keys.multiSigners.some((k) => k.pubkey.equals(reference))).toBe(true);
+  });
+
+  it("POST without ?mint uses USDC when the wallet has enough (no swap)", async () => {
+    const body = await (await post({ account: payer.toBase58() })).json();
+    const msg = TransactionMessage.decompile(VersionedTransaction.deserialize(Buffer.from(body.transaction, "base64")).message);
+    expect(msg.instructions.map((i) => i.programId.toBase58())).not.toContain(JUPITER_PROGRAM);
+  });
+
+  it("POST rejects an invalid mint", async () => {
+    const res = await post({ account: payer.toBase58() }, "?mint=nope");
+    expect(res.status).toBe(400);
+  });
+
   it("POST rejects a missing or invalid account", async () => {
     expect((await post({})).status).toBe(400);
     const res = await post({ account: "not-a-key" });
@@ -82,7 +115,7 @@ describe("Solana Pay transaction request API", () => {
 
   it("POST explains insufficient balance in a message the wallet can show", async () => {
     payment.amountUsdc = 5_000_000n;
-    const res = await post({ account: payer.toBase58() });
+    const res = await post({ account: payer.toBase58() }, `?mint=${USDC.toBase58()}`);
     payment.amountUsdc = 2_500_000n;
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "INSUFFICIENT_USDC", message: expect.stringMatching(/need 5.00, wallet has 3.00/) });

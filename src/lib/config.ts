@@ -9,6 +9,17 @@ const schema = z.object({
   PRIORITY_FEE_MICROLAMPORTS: z.coerce.number().int().nonnegative().default(50_000),
   MAX_PRIORITY_FEE_MICROLAMPORTS: z.coerce.number().int().positive().default(2_000_000),
   PAYMENT_TTL_MINUTES: z.coerce.number().int().positive().default(15),
+  /** Jupiter API host. lite-api.jup.ag is keyless; api.jup.ag accepts an API key (JUPITER_API_KEY). */
+  JUPITER_API_URL: z.string().url().default("https://lite-api.jup.ag"),
+  JUPITER_API_KEY: z.string().optional(),
+  /** Slippage tolerance for swaps, in basis points (100 = 1%). */
+  SLIPPAGE_BPS: z.coerce.number().int().min(1).max(5000).default(100),
+  /** Refuse routes whose price impact is worse than this fraction (0.05 = 5%). */
+  MAX_PRICE_IMPACT: z.coerce.number().positive().max(1).default(0.05),
+  /** Comma-separated token mints customers may never pay with. */
+  TOKEN_DENYLIST: z.string().default("").transform((s) => new Set(s.split(",").map((m) => m.trim()).filter(Boolean))),
+  /** At most this many tokens are quoted per wallet (Jupiter rate limits). */
+  MAX_TOKENS_TO_QUOTE: z.coerce.number().int().min(1).max(30).default(8),
   /** Expose POST /api/tx/[id]/simulate. Each call costs RPC credits, so off by default. */
   ENABLE_DRY_RUN_API: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 });
@@ -18,6 +29,11 @@ export type AppConfig = z.infer<typeof schema>;
 let cached: AppConfig | undefined;
 
 /** Read and validate env lazily, so `next build` works without a .env file. */
+/** For tests. */
+export function resetConfigCache() {
+  cached = undefined;
+}
+
 export function getConfig(): AppConfig {
   if (!cached) {
     const parsed = schema.safeParse(process.env);

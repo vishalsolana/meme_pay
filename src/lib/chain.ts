@@ -1,5 +1,15 @@
-import { Connection, PublicKey, type Commitment, type VersionedTransactionResponse } from "@solana/web3.js";
-import { AccountLayout } from "@solana/spl-token";
+import { AddressLookupTableAccount, Connection, PublicKey, type Commitment, type VersionedTransactionResponse } from "@solana/web3.js";
+import { AccountLayout, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+
+export interface WalletToken {
+  mint: string;
+  /** Base units, summed over all of the wallet's accounts for this mint. */
+  amount: bigint;
+  decimals: number;
+}
+
+/** Wrapped SOL mint. Native SOL is reported under this mint too (Jupiter wraps it). */
+export const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
 import { getConfig } from "./config";
 
 /** The few chain reads the transaction builder needs. Mocked in unit tests. */
@@ -11,6 +21,9 @@ export interface ChainReader {
   getTokenAmounts(tokenAccounts: PublicKey[]): Promise<(bigint | null)[]>;
   /** Priority fee in micro-lamports per CU for a transaction touching these accounts. */
   getPriorityFee(accounts: PublicKey[]): Promise<number>;
+  /** All non-empty SPL / Token-2022 balances of a wallet (not native SOL). */
+  getWalletTokens(owner: PublicKey): Promise<WalletToken[]>;
+  getLookupTables(addresses: string[]): Promise<AddressLookupTableAccount[]>;
 }
 
 const COMMITMENT: Commitment = "confirmed";
@@ -58,6 +71,36 @@ export function createChainReader(conn: Connection = getConnection()): ChainRead
         /* use fallback */
       }
       return Math.min(Math.max(fee, 1), max);
+    },
+
+    async getWalletTokens(owner) {
+      const results = await Promise.all(
+        [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map((programId) =>
+          conn.getParsedTokenAccountsByOwner(owner, { programId }, COMMITMENT),
+        ),
+      );
+      const byMint = new Map<string, WalletToken>();
+      for (const { value } of results) {
+        for (const { account } of value) {
+          const info = (account.data as { parsed?: { info?: Record<string, any> } }).parsed?.info;
+          if (!info || info.state === "frozen") continue;
+          const mint = String(info.mint);
+          const amount = BigInt(info.tokenAmount?.amount ?? "0");
+          if (amount === 0n) continue;
+          const prev = byMint.get(mint);
+          byMint.set(mint, { mint, amount: (prev?.amount ?? 0n) + amount, decimals: Number(info.tokenAmount.decimals) });
+        }
+      }
+      return [...byMint.values()];
+    },
+
+    async getLookupTables(addresses) {
+      if (addresses.length === 0) return [];
+      const keys = addresses.map((a) => new PublicKey(a));
+      const infos = await conn.getMultipleAccountsInfo(keys, COMMITMENT);
+      return infos.flatMap((info, i) =>
+        info ? [new AddressLookupTableAccount({ key: keys[i], state: AddressLookupTableAccount.deserialize(info.data) })] : [],
+      );
     },
   };
 }

@@ -18,11 +18,12 @@ export default async function PayPage({ params }: { params: Promise<{ id: string
     if (e instanceof PaymentError && e.code === "NOT_FOUND") notFound();
     throw e;
   }
-  const qrSvg = await QRCode.toString(payment.solanaPayUrl, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  const qr = (text: string) => QRCode.toString(text, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  const [phantomQr, solanaPayQr] = await Promise.all([qr(payment.phantomUrl), qr(payment.solanaPayUrl)]);
 
   return (
     <WalletProviders cluster={getConfig().SOLANA_CLUSTER}>
-      <PayClient initial={payment} qrSvg={qrSvg} />
+      <PayClient initial={payment} phantomQr={phantomQr} solanaPayQr={solanaPayQr} />
     </WalletProviders>
   );
 }
