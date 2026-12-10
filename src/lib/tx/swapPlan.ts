@@ -31,6 +31,13 @@ export interface PlanSwapParams {
   jupiter: JupiterClient;
 }
 
+/**
+ * Start generous: multi-hop routes for long-tail tokens (e.g. PumpSwap -> SOL -> Meteora -> USDC)
+ * need 40+ accounts but still fit thanks to lookup tables. Each retry asks Jupiter for a route that
+ * touches fewer accounts, until the transaction fits in 1232 bytes.
+ */
+export const MAX_ACCOUNTS_STEPS = [64, 50, 40, 30, 22];
+
 const MAX_EXACT_IN_ROUNDS = 4;
 /** In ExactIn mode, aim for a minimum output this much above what's needed (0.5%), so small price moves don't fail the payment. */
 const EXACT_IN_TARGET_NUM = 1005n;

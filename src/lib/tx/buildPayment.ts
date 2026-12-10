@@ -9,13 +9,12 @@ import { PaymentError } from "../errors";
 import { USDC_DECIMALS, formatUnits, formatUsdc } from "../amount";
 import { JupiterError, toInstruction, type JupiterClient } from "../jupiter";
 import { buildUsdcPaymentTx, priorityFeeLamports, TOKEN_ACCOUNT_RENT_LAMPORTS, type BuiltTransaction } from "./buildUsdcPayment";
-import { planSwap, type SwapPlan } from "./swapPlan";
+import { MAX_ACCOUNTS_STEPS, planSwap, type SwapPlan } from "./swapPlan";
 import { getPaymentOptions, SOL_FEE_RESERVE_LAMPORTS, type SwapSettings } from "../paymentOptions";
 
 /** Solana's maximum serialized transaction size. */
 export const MAX_TX_BYTES = 1232;
-/** Each retry asks Jupiter for a route that touches fewer accounts, until the transaction fits. */
-export const MAX_ACCOUNTS_STEPS = [40, 30, 22];
+export { MAX_ACCOUNTS_STEPS } from "./swapPlan";
 /** CU for our own instructions on top of Jupiter's estimate (transfer + possible merchant ATA). */
 const EXTRA_COMPUTE_UNITS = 50_000;
 const DEFAULT_SWAP_COMPUTE_UNITS = 400_000;

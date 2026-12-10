@@ -3,7 +3,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { NATIVE_SOL_MINT, type ChainReader } from "./chain";
 import { formatUnits, formatUsdc } from "./amount";
 import { JupiterError, type JupiterClient, type TokenMeta } from "./jupiter";
-import { planSwap, type PlanFailureReason } from "./tx/swapPlan";
+import { MAX_ACCOUNTS_STEPS, planSwap, type PlanFailureReason } from "./tx/swapPlan";
 import { getConfig } from "./config";
 
 /** SOL kept aside for network fees and rent when paying with SOL itself. */
@@ -167,7 +167,7 @@ export async function getPaymentOptions(p: {
           usdPrice: meta.get(c.mint)?.usdPrice ?? null,
           slippageBps: p.settings.slippageBps,
           maxPriceImpact: p.settings.maxPriceImpact,
-          maxAccounts: 40,
+          maxAccounts: MAX_ACCOUNTS_STEPS[0],
           jupiter: p.jupiter,
         });
         if (r.ok) {
