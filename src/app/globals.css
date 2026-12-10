@@ -2,3 +2,25 @@
 
 :root { color-scheme: light; }
 body { @apply bg-zinc-50 text-zinc-900 antialiased; }
+
+/* ---------- Landing page ---------- */
+@keyframes mp-float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+@keyframes mp-marquee { from { transform: translateX(0) } to { transform: translateX(-50%) } }
+@keyframes mp-glow { 0%, 100% { opacity: .55; transform: scale(1) } 50% { opacity: .9; transform: scale(1.08) } }
+@keyframes mp-rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+@keyframes mp-spin { to { transform: rotate(360deg) } }
+@keyframes mp-pop { 0% { transform: scale(.6); opacity: 0 } 60% { transform: scale(1.12); opacity: 1 } 100% { transform: scale(1) } }
+.mp-float { animation: mp-float 6s ease-in-out infinite; }
+.mp-marquee { animation: mp-marquee 40s linear infinite; }
+.mp-glow { animation: mp-glow 8s ease-in-out infinite; }
+.mp-rise { animation: mp-rise .7s cubic-bezier(.2,.7,.2,1) both; }
+.mp-spin { animation: mp-spin 1s linear infinite; }
+.mp-pop { animation: mp-pop .5s cubic-bezier(.2,.7,.2,1) both; }
+.mp-grid {
+  background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at 50% 30%, black 30%, transparent 75%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-float, .mp-marquee, .mp-glow, .mp-rise, .mp-spin, .mp-pop { animation: none !important; }
+}
