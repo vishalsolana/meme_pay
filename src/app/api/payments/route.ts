@@ -1,12 +1,13 @@
 import { errorResponse, json, readJson } from "@/lib/http";
-import { authenticateMerchant, createPayment, listPayments } from "@/lib/payments";
+import { merchantFromRequest } from "@/lib/merchantAuth";
+import { createPayment, listPayments } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
-/** Create a payment request. Header: Authorization: Bearer <dashboardKey> */
+/** Create a payment request. Auth: wallet session (merchant panel) or Authorization: Bearer <dashboardKey> (API). */
 export async function POST(req: Request) {
   try {
-    const merchant = await authenticateMerchant(req.headers.get("authorization"));
+    const merchant = await merchantFromRequest(req);
     return json({ payment: await createPayment(merchant, await readJson(req)) }, 201);
   } catch (e) {
     return errorResponse(e);
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
 /** List the merchant's payments, newest first. */
 export async function GET(req: Request) {
   try {
-    const merchant = await authenticateMerchant(req.headers.get("authorization"));
+    const merchant = await merchantFromRequest(req);
     return json({ payments: await listPayments(merchant) });
   } catch (e) {
     return errorResponse(e);

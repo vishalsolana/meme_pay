@@ -33,6 +33,8 @@ const schema = z.object({
   GAS_MAX_FEE_LAMPORTS: z.coerce.number().int().positive().default(100_000),
   /** Sponsored transactions one customer wallet may request per 10 minutes. */
   GAS_MAX_PER_WALLET: z.coerce.number().int().positive().default(10),
+  /** Signs merchant login sessions. 32+ random characters (openssl rand -base64 32). Changing it logs everyone out. */
+  SESSION_SECRET: z.string().default(""),
   /** Password for /admin. Leave empty to turn the admin panel off. At least 12 characters. */
   ADMIN_PASSWORD: z
     .string()

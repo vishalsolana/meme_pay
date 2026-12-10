@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { explorerUrl, fmtDate, short, Stat, StatusBadge } from "@/components/ui";
 
-const KEY_STORAGE = "memepay.merchantKey";
-
 interface Merchant { id: string; name: string; wallet: string }
+interface Session { wallet: string; shops: Merchant[] }
 interface Summary {
   merchant: Merchant;
   stats: { paidCount: number; paidVolume: string; paid24hCount: number; paid24hVolume: string; pending: number };
@@ -25,10 +26,11 @@ interface Payment {
   phantomUrl: string;
 }
 
-async function api<T>(path: string, key: string | null, init?: RequestInit): Promise<T> {
+/** Same-origin API call; the wallet session cookie is sent automatically. */
+async function api<T>(path: string, merchantId?: string | null, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    headers: { "content-type": "application/json", ...(merchantId ? { "x-merchant-id": merchantId } : {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(body.message ?? `Request failed (${res.status})`), { status: res.status });
@@ -37,63 +39,166 @@ async function api<T>(path: string, key: string | null, init?: RequestInit): Pro
 
 const input = "w-full rounded-xl border border-zinc-300 px-3 py-2 outline-none focus:border-violet-500";
 const primary = "rounded-xl bg-violet-600 px-4 py-2.5 font-medium text-white disabled:opacity-50";
+const SHOP_STORAGE = "memepay.shop";
 
 export function MerchantPanel({ cluster }: { cluster: string }) {
-  const [key, setKey] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [shopId, setShopId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const { disconnect } = useWallet();
+
+  const loadSession = useCallback(async () => {
+    try {
+      const s = await api<Session>("/api/merchant/session");
+      setSession(s);
+      setShopId((cur) => {
+        const saved = cur ?? localStorage.getItem(SHOP_STORAGE);
+        return s.shops.some((m) => m.id === saved) ? saved : (s.shops[0]?.id ?? null);
+      });
+    } catch {
+      setSession(null);
+    }
+  }, []);
 
   useEffect(() => {
-    setKey(localStorage.getItem(KEY_STORAGE));
-    setReady(true);
-  }, []);
+    loadSession();
+  }, [loadSession]);
 
-  const login = (k: string) => {
-    localStorage.setItem(KEY_STORAGE, k);
-    setKey(k);
-  };
-  const logout = useCallback(() => {
-    localStorage.removeItem(KEY_STORAGE);
-    setKey(null);
-  }, []);
+  useEffect(() => {
+    if (shopId) localStorage.setItem(SHOP_STORAGE, shopId);
+  }, [shopId]);
+
+  const logout = useCallback(async () => {
+    await fetch("/api/merchant/auth/logout", { method: "POST" }).catch(() => {});
+    await disconnect().catch(() => {});
+    setSession(null);
+    setShopId(null);
+  }, [disconnect]);
 
   return (
     <main className="mx-auto max-w-3xl space-y-5 p-4 sm:p-6">
       <header className="flex items-center gap-2">
-        <img src="/icon.svg" alt="" className="h-8 w-8" />
-        <h1 className="text-xl font-semibold">Meme Pay</h1>
+        <a href="/" className="flex items-center gap-2">
+          <img src="/icon.svg" alt="" className="h-8 w-8" />
+          <span className="text-xl font-semibold">Meme Pay</span>
+        </a>
         <span className="text-zinc-400">·</span>
         <span className="text-zinc-600">Merchant</span>
       </header>
-      {!ready ? null : key ? <Dashboard dashboardKey={key} cluster={cluster} onLogout={logout} /> : <Welcome onLogin={login} />}
+
+      {session === undefined ? null : session === null ? (
+        <SignIn onSignedIn={loadSession} />
+      ) : session.shops.length === 0 || adding ? (
+        <CreateShop
+          wallet={session.wallet}
+          first={session.shops.length === 0}
+          onCancel={() => setAdding(false)}
+          onCreated={async (id) => {
+            setAdding(false);
+            setShopId(id);
+            await loadSession();
+          }}
+          onLogout={logout}
+        />
+      ) : (
+        shopId && (
+          <Dashboard
+            key={shopId}
+            shops={session.shops}
+            shopId={shopId}
+            onSwitch={setShopId}
+            onAddShop={() => setAdding(true)}
+            cluster={cluster}
+            onLogout={logout}
+          />
+        )
+      )}
     </main>
   );
 }
 
-// ---------- Not logged in ----------
+// ---------- Not signed in ----------
 
-function Welcome({ onLogin }: { onLogin: (key: string) => void }) {
-  const [tab, setTab] = useState<"signup" | "login">("signup");
-  const [newKey, setNewKey] = useState<string | null>(null);
+function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+  const { publicKey, signMessage, connected, wallets } = useWallet();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [phantomLink, setPhantomLink] = useState<string | null>(null);
 
-  if (newKey) return <SaveKey dashboardKey={newKey} onDone={() => onLogin(newKey)} />;
+  useEffect(() => {
+    const url = window.location.href;
+    setPhantomLink(`https://phantom.app/ul/browse/${encodeURIComponent(url)}?ref=${encodeURIComponent(window.location.origin)}`);
+  }, []);
+  const noWallet = !wallets.some((w) => w.readyState === "Installed");
+
+  async function signIn() {
+    if (!publicKey) return;
+    if (!signMessage) return setError("This wallet can't sign messages. Try Phantom or Solflare.");
+    setBusy(true);
+    setError(null);
+    try {
+      const { nonce, message } = await api<{ nonce: string; message: string }>("/api/merchant/auth/challenge", null, {
+        method: "POST",
+        body: JSON.stringify({ wallet: publicKey.toBase58() }),
+      });
+      const sig = await signMessage(new TextEncoder().encode(message));
+      let bin = "";
+      for (const b of sig) bin += String.fromCharCode(b);
+      await api("/api/merchant/auth/verify", null, { method: "POST", body: JSON.stringify({ nonce, signature: btoa(bin) }) });
+      onSignedIn();
+    } catch (e) {
+      setError((e as Error).message || "Sign-in was cancelled.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-5">
-      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 text-sm">
-        {(["signup", "login"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={`rounded-lg py-2 ${tab === t ? "bg-white font-medium shadow-sm" : "text-zinc-600"}`}>
-            {t === "signup" ? "Create shop" : "Log in"}
-          </button>
-        ))}
+    <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6">
+      <div>
+        <h1 className="text-lg font-semibold">Sign in with your wallet</h1>
+        <p className="mt-1 text-sm text-zinc-600">
+          Your wallet is your login: no password or key to remember. Use the wallet that should receive your USDC.
+          New here? Connect and sign, then name your shop.
+        </p>
       </div>
-      {tab === "signup" ? <Signup onCreated={setNewKey} /> : <Login onLogin={onLogin} />}
+      <div className="flex flex-wrap items-center gap-3">
+        <WalletMultiButton style={{ height: 44, borderRadius: 12, background: "#18181b" }} />
+        {connected && (
+          <button onClick={signIn} disabled={busy} className={primary}>
+            {busy ? "Check your wallet…" : "Sign in"}
+          </button>
+        )}
+      </div>
+      {connected && (
+        <p className="text-xs text-zinc-500">
+          You&apos;ll be asked to sign a short message. Signing moves no funds and costs no fee.
+        </p>
+      )}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {noWallet && phantomLink && (
+        <p className="rounded-xl bg-zinc-50 p-3 text-sm text-zinc-600">
+          On a phone? <a href={phantomLink} className="font-medium text-violet-700 underline">Open this page in Phantom</a> to connect.
+        </p>
+      )}
     </div>
   );
 }
 
-function Signup({ onCreated }: { onCreated: (key: string) => void }) {
+function CreateShop({
+  wallet,
+  first,
+  onCreated,
+  onCancel,
+  onLogout,
+}: {
+  wallet: string;
+  first: boolean;
+  onCreated: (id: string) => void;
+  onCancel: () => void;
+  onLogout: () => void;
+}) {
   const [name, setName] = useState("");
-  const [wallet, setWallet] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -102,11 +207,8 @@ function Signup({ onCreated }: { onCreated: (key: string) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ dashboardKey: string }>("/api/merchants", null, {
-        method: "POST",
-        body: JSON.stringify({ name, wallet: wallet.trim() }),
-      });
-      onCreated(r.dashboardKey);
+      const r = await api<{ merchant: Merchant }>("/api/merchants", null, { method: "POST", body: JSON.stringify({ name }) });
+      onCreated(r.merchant.id);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -115,84 +217,43 @@ function Signup({ onCreated }: { onCreated: (key: string) => void }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6">
+      <div className="flex items-start justify-between gap-3">
+        <h1 className="text-lg font-semibold">{first ? "Create your shop" : "Add another shop"}</h1>
+        <button type="button" onClick={first ? onLogout : onCancel} className="text-sm text-zinc-500 hover:text-zinc-800">
+          {first ? "Sign out" : "Cancel"}
+        </button>
+      </div>
       <div>
         <label htmlFor="name" className="mb-1 block text-sm text-zinc-600">Shop name</label>
-        <input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={input} placeholder="Chai Point" />
+        <input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={input} placeholder="Chai Point" autoFocus />
       </div>
-      <div>
-        <label htmlFor="wallet" className="mb-1 block text-sm text-zinc-600">Your Solana wallet address (receives USDC)</label>
-        <input id="wallet" value={wallet} onChange={(e) => setWallet(e.target.value)} className={`${input} font-mono text-sm`} placeholder="e.g. 7xKX…" spellCheck={false} />
-        <p className="mt-1 text-xs text-zinc-500">Public address only. Meme Pay never asks for a seed phrase or private key.</p>
-      </div>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button disabled={busy || !name.trim() || !wallet.trim()} className={`${primary} w-full`}>
-        {busy ? "Creating…" : "Create shop"}
-      </button>
-    </form>
-  );
-}
-
-function Login({ onLogin }: { onLogin: (key: string) => void }) {
-  const [key, setKey] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api("/api/merchants/me", key.trim());
-      onLogin(key.trim());
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="space-y-3">
-      <div>
-        <label htmlFor="key" className="mb-1 block text-sm text-zinc-600">Dashboard key</label>
-        <input id="key" type="password" value={key} onChange={(e) => setKey(e.target.value)} className={`${input} font-mono text-sm`} placeholder="mp_…" autoComplete="off" />
-      </div>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button disabled={busy || !key.trim()} className={`${primary} w-full`}>{busy ? "Checking…" : "Log in"}</button>
-    </form>
-  );
-}
-
-function SaveKey({ dashboardKey, onDone }: { dashboardKey: string; onDone: () => void }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="space-y-4 rounded-2xl border border-amber-300 bg-amber-50 p-5">
-      <h2 className="text-lg font-semibold">Save your dashboard key</h2>
-      <p className="text-sm text-zinc-700">
-        This key is your login. It is shown <b>only once</b> and can&apos;t be recovered. Store it in a password manager.
-        It can only create payment links to your wallet; it cannot move any money.
+      <p className="text-sm text-zinc-600">
+        Payments go to your signed-in wallet <span className="font-mono">{short(wallet, 6)}</span> as USDC.
       </p>
-      <div className="break-all rounded-xl border border-amber-200 bg-white p-3 font-mono text-sm">{dashboardKey}</div>
-      <div className="flex gap-2">
-        <button
-          onClick={async () => {
-            await navigator.clipboard.writeText(dashboardKey);
-            setCopied(true);
-          }}
-          className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium"
-        >
-          {copied ? "Copied ✓" : "Copy key"}
-        </button>
-        <button onClick={onDone} className={`${primary} flex-1`}>I saved it, continue</button>
-      </div>
-    </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <button disabled={busy || !name.trim()} className={`${primary} w-full`}>{busy ? "Creating…" : "Create shop"}</button>
+    </form>
   );
 }
 
 // ---------- Logged in ----------
 
-function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; cluster: string; onLogout: () => void }) {
+function Dashboard({
+  shops,
+  shopId,
+  onSwitch,
+  onAddShop,
+  cluster,
+  onLogout,
+}: {
+  shops: Merchant[];
+  shopId: string;
+  onSwitch: (id: string) => void;
+  onAddShop: () => void;
+  cluster: string;
+  onLogout: () => void;
+}) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [payments, setPayments] = useState<Payment[] | null>(null);
   const [shown, setShown] = useState<Payment | null>(null);
@@ -201,8 +262,8 @@ function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; 
   const load = useCallback(async () => {
     try {
       const [s, p] = await Promise.all([
-        api<Summary>("/api/merchants/me", dashboardKey),
-        api<{ payments: Payment[] }>("/api/payments", dashboardKey),
+        api<Summary>("/api/merchants/me", shopId),
+        api<{ payments: Payment[] }>("/api/payments", shopId),
       ]);
       setSummary(s);
       setPayments(p.payments);
@@ -212,7 +273,7 @@ function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; 
       if ((e as { status?: number }).status === 401) return onLogout();
       setError((e as Error).message);
     }
-  }, [dashboardKey, onLogout]);
+  }, [shopId, onLogout]);
 
   useEffect(() => {
     load();
@@ -227,12 +288,28 @@ function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; 
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-lg font-semibold">{summary.merchant.name}</div>
+          {shops.length > 1 ? (
+            <select
+              value={shopId}
+              onChange={(e) => onSwitch(e.target.value)}
+              aria-label="Shop"
+              className="block rounded-lg border border-zinc-300 bg-white px-2 py-1 text-lg font-semibold"
+            >
+              {shops.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          ) : (
+            <div className="text-lg font-semibold">{summary.merchant.name}</div>
+          )}
           <a href={explorerUrl("account", summary.merchant.wallet, cluster)} target="_blank" rel="noreferrer" className="font-mono text-xs text-zinc-500 hover:underline">
             {short(summary.merchant.wallet, 6)}
           </a>
         </div>
-        <button onClick={onLogout} className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm hover:bg-zinc-50">Log out</button>
+        <div className="flex gap-2">
+          <button onClick={onAddShop} className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm hover:bg-zinc-50">+ Shop</button>
+          <button onClick={onLogout} className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm hover:bg-zinc-50">Sign out</button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-3">
@@ -241,7 +318,7 @@ function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; 
         <Stat label="Waiting" value={s.pending} sub="open links" />
       </div>
 
-      <NewPayment dashboardKey={dashboardKey} onCreated={(p) => { setShown(p); load(); }} />
+      <NewPayment shopId={shopId} onCreated={(p) => { setShown(p); load(); }} />
 
       {shown && <PaymentLink payment={shown} cluster={cluster} onClose={() => setShown(null)} />}
 
@@ -270,7 +347,7 @@ function Dashboard({ dashboardKey, cluster, onLogout }: { dashboardKey: string; 
   );
 }
 
-function NewPayment({ dashboardKey, onCreated }: { dashboardKey: string; onCreated: (p: Payment) => void }) {
+function NewPayment({ shopId, onCreated }: { shopId: string; onCreated: (p: Payment) => void }) {
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -281,7 +358,7 @@ function NewPayment({ dashboardKey, onCreated }: { dashboardKey: string; onCreat
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ payment: Payment }>("/api/payments", dashboardKey, {
+      const r = await api<{ payment: Payment }>("/api/payments", shopId, {
         method: "POST",
         body: JSON.stringify({ amount: amount.trim(), label: label.trim() || undefined }),
       });

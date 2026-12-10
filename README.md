@@ -11,11 +11,14 @@ A Solana payment app: the customer pays with a Solana token, and the merchant re
 
 ## Merchant panel and admin
 
-- **`/merchant`**: a shop signs up with its name and Solana wallet address (public address only) and gets a
-  **dashboard key** (`mp_…`), shown once. That key is the login; only its SHA-256 hash is stored, and it can only
-  create payment links to the shop's own wallet, never move funds. In the panel the merchant creates a payment link
-  (amount in USD, optional label), gets a QR code and a link to share, and sees every payment with live status
-  (open links are checked on-chain every 5 s while the panel is open) plus totals.
+- **`/merchant`**: merchants sign in **with their wallet** (Phantom, Solflare): connect, then sign a
+  one-time message ("Sign in with Solana": no funds move, no fee). That proves they own the wallet their
+  shop is paid to, and there is no password or key to lose. First time: name the shop. One wallet can run
+  several shops (switcher in the panel). The session is a signed, HttpOnly, SameSite=Strict cookie valid
+  for 7 days (`SESSION_SECRET`). In the panel the merchant creates a payment link (amount in USD,
+  optional label), gets a QR code and a link to share, and sees every payment with live status (open
+  links are checked on-chain every 5 s while the panel is open) plus totals. On a phone without a wallet
+  extension, the page offers to open itself inside Phantom.
 - **`/admin`**: all merchants, all payments (filter by status or merchant, search by id, signature, payer or label),
   paid volume overall and for the last 24 h, with Solscan links. Protected by `ADMIN_PASSWORD` (12+ characters;
   empty turns `/admin` off). Login sets a signed, HttpOnly, SameSite=Strict cookie valid for 12 h; changing the
@@ -191,6 +194,7 @@ npm run dev               # http://localhost:3200
 | `GAS_WALLET_MIN_SOL` | Pause sponsoring below this balance (default 0.02) |
 | `GAS_MAX_FEE_LAMPORTS` | Max network fee per sponsored transaction (default 100000 = 0.0001 SOL) |
 | `GAS_MAX_PER_WALLET` | Sponsored transactions per customer per 10 min (default 10) |
+| `SESSION_SECRET` | Signs merchant login sessions (`openssl rand -base64 32`) |
 | `ADMIN_PASSWORD` | Password for `/admin`, 12+ characters. Empty = admin off |
 | `JUPITER_API_URL` | Default `https://lite-api.jup.ag` (keyless). Use `https://api.jup.ag` together with `JUPITER_API_KEY` |
 | `JUPITER_API_KEY` | Optional, from portal.jup.ag; sent as `x-api-key` |
@@ -203,30 +207,34 @@ There are no private keys anywhere in this app. Customers sign in their own wall
 
 ## API
 
-```bash
-# 1. Register a merchant. Save dashboardKey: it is shown only once.
-curl -X POST $APP_URL/api/merchants -H 'content-type: application/json' \
-  -d '{"name":"Chai Stall","wallet":"<MERCHANT_WALLET>"}'
+Merchants sign up and sign in with their wallet in `/merchant`. Creating a shop also returns a
+`dashboardKey` (shown once) for server-to-server use with `Authorization: Bearer <dashboardKey>`:
 
-# 2. Create a payment (USD for now, 1 USD = 1 USDC)
+```bash
+# Create a payment (USD for now, 1 USD = 1 USDC)
 curl -X POST $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>" \
   -H 'content-type: application/json' -d '{"amount":"0.50","label":"1 masala chai"}'
 #  → payment.payUrl (open on a phone), payment.solanaPayUrl (QR content)
 
-# 3. Status (public, verifies on-chain before saying PAID)
+# Status (public, verifies on-chain before saying PAID)
 curl $APP_URL/api/payments/<id>
 
-# 4. List your payments (also checks the newest open ones on-chain)
+# List your payments (also checks the newest open ones on-chain)
 curl $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>"
 
-# 5. Your shop and totals
+# Your shop and totals
 curl $APP_URL/api/merchants/me -H "authorization: Bearer <dashboardKey>"
 ```
+
+Wallet login endpoints used by the panel: `POST /api/merchant/auth/challenge {wallet}` → message to sign,
+`POST /api/merchant/auth/verify {nonce, signature}` → session cookie, `GET /api/merchant/session`,
+`POST /api/merchant/auth/logout`. With the cookie, `/api/payments` and `/api/merchants/me` act for the
+wallet's shop chosen by `X-Merchant-Id`.
 
 ## Tests
 
 ```bash
-npm test        # 75 unit tests; the chain, Jupiter and database are mocked
+npm test        # 81 unit tests; the chain, Jupiter and database are mocked
 npm run lint    # TypeScript check
 ```
 
@@ -236,6 +244,7 @@ The tests cover:
 - **Transaction builder:** instruction order, exact amount, reference attached read-only, a single signer, size under 1232 bytes, merchant account creation, insufficient USDC or SOL, bad input.
 - **Verifier:** accepts exact payments and overpayment; rejects underpayment, failed transactions, the wrong wallet, a fake mint, and a missing reference.
 - **Gas wallet:** fee payer and signatures, account funding rewritten to the gas wallet (but not wrapped SOL), rent repaid in USDC, zero-SOL customers, priority fee cap, low balance / missing USDC account / per-wallet limit.
+- **Merchant wallet login:** valid signature, wrong wallet, wrong message, one-time and 5-minute challenges, forged/expired sessions, secret rotation, cookie parsing.
 - **Admin auth:** wrong passwords, lockout, forged or expired sessions, password change, admin off.
 - **Jupiter client:** quote sharing, fallback to the public API when rate-limited, no caching of failures, token info cache.
 - **Solana Pay endpoint:** GET, POST and CORS; error messages; expired and already-paid payments.
