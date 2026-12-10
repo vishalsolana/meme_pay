@@ -74,6 +74,8 @@ export function toInstruction(ix: JupiterInstruction): TransactionInstruction {
   });
 }
 
+const MAX_RATE_LIMIT_RETRIES = 4;
+
 export function createJupiterClient(): JupiterClient {
   const { JUPITER_API_URL, JUPITER_API_KEY } = getConfig();
   const base = JUPITER_API_URL.replace(/\/+$/, "");
@@ -83,9 +85,12 @@ export function createJupiterClient(): JupiterClient {
   async function call(path: string, init?: RequestInit) {
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(10_000) });
-      // Rate limited: back off briefly and retry (twice at most).
-      if (res.status === 429 && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      // Rate limited: back off (honouring Retry-After, with jitter) and retry up to 4 times.
+      if (res.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
+        await res.body?.cancel();
+        const retryAfter = Number(res.headers.get("retry-after"));
+        const wait = retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : 600 * 2 ** attempt;
+        await new Promise((r) => setTimeout(r, wait + Math.random() * 300));
         continue;
       }
       const text = await res.text();

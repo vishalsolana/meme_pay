@@ -12,7 +12,7 @@ export const SOL_FEE_RESERVE_LAMPORTS = 10_000_000; // 0.01 SOL
 export const QUOTE_TTL_SECONDS = 30;
 /** Only quote tokens worth at least this multiple of the bill (by Jupiter's USD price). */
 const MIN_VALUE_MULTIPLE = 1.01;
-const QUOTE_CONCURRENCY = 4;
+const QUOTE_CONCURRENCY = 3;
 
 export interface SwapSettings {
   slippageBps: number;
