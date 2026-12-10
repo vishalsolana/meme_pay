@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Merchant {
+  id               String    @id @default(cuid())
+  name             String
+  /// Merchant's Solana wallet (owner of their USDC token account).
+  wallet           String
+  /// sha256 of the secret dashboard key. The key itself is shown once and never stored.
+  dashboardKeyHash String    @unique
+  createdAt        DateTime  @default(now())
+  payments         Payment[]
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  EXPIRED
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  merchantId  String
+  merchant    Merchant      @relation(fields: [merchantId], references: [id])
+  /// Exact USDC the merchant must receive, in base units (6 decimals).
+  amountUsdc  BigInt
+  /// What the merchant typed, for display (e.g. "500" + "INR").
+  fiatAmount  String
+  fiatCurrency String
+  label       String?
+  /// Unique public key added to the transaction so it can be found on-chain.
+  reference   String        @unique
+  status      PaymentStatus @default(PENDING)
+  signature   String?       @unique
+  payer       String?
+  paidAt      DateTime?
+  expiresAt   DateTime
+  createdAt   DateTime      @default(now())
+
+  @@index([merchantId, createdAt])
+  @@index([status])
+}

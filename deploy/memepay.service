@@ -1,0 +1,28 @@
+# /etc/systemd/system/memepay.service
+[Unit]
+Description=Meme Pay (Next.js standalone)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=memepay
+Group=memepay
+# "current" is a symlink to the active release; deploys switch it and restart.
+WorkingDirectory=/home/memepay/app/current/app
+EnvironmentFile=/home/memepay/.env
+Environment=NODE_ENV=production
+Environment=PORT=3200
+Environment=HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/env node server.js
+Restart=always
+RestartSec=3
+# Shared 2 GB droplet: keep Meme Pay from starving the other apps.
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/memepay/app
+
+[Install]
+WantedBy=multi-user.target

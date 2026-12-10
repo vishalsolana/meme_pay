@@ -1,0 +1,72 @@
+name: CI / Deploy
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  deploy:
+    needs: test
+    # Only main deploys automatically. Any branch can be deployed by hand with "Run workflow".
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    concurrency: { group: deploy-production, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Package release
+        run: |
+          set -euo pipefail
+          R=release
+          mkdir -p $R/app/.next $R/migrate/versions $R/deploy
+          cp -r .next/standalone/. $R/app/
+          cp -r .next/static $R/app/.next/static
+          cp -r public $R/app/public
+          cp -r prisma prisma.config.ts $R/migrate/
+          node -p "require('prisma/package.json').version" > $R/migrate/versions/prisma
+          node -p "require('dotenv/package.json').version" > $R/migrate/versions/dotenv
+          cp deploy/remote-deploy.sh deploy/rollback.sh $R/deploy/
+          test ! -e $R/app/.env   # never ship secrets
+          tar czf release.tar.gz -C $R .
+          du -h release.tar.gz
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload and activate
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ID="$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          SSH="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes"
+          $SSH "$DEPLOY_USER@$HOST" "mkdir -p ~/app/releases/$ID"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes release.tar.gz "$DEPLOY_USER@$HOST:app/releases/$ID/release.tar.gz"
+          $SSH "$DEPLOY_USER@$HOST" "cd ~/app/releases/$ID && tar xzf release.tar.gz && rm release.tar.gz && bash deploy/remote-deploy.sh $ID"
