@@ -9,10 +9,16 @@ import type { PaymentOption } from "@/lib/paymentOptions";
 
 type Payment = ReturnType<typeof publicPayment>;
 type Phase = { kind: "idle" } | { kind: "busy"; text: string } | { kind: "error"; text: string } | { kind: "sent"; signature: string };
-type Options = { options: PaymentOption[]; quoteTtlSeconds: number; loadedAt: number };
+type Options = { options: PaymentOption[]; quoteTtlSeconds: number; loadedAt: number; sponsored: boolean; setupFeeUsdc: string };
 
 function base64ToBytes(b64: string) {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
 }
 
 /** Starts on the client only: rendering Date.now() on the server would cause a hydration mismatch. */
@@ -49,7 +55,7 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
   const [selected, setSelected] = useState<string | null>(null);
   const [qrMode, setQrMode] = useState<"camera" | "wallet">("camera");
   const { connection } = useConnection();
-  const { publicKey, sendTransaction, connected } = useWallet();
+  const { publicKey, sendTransaction, signTransaction, connected } = useWallet();
   const now = useNow();
   const expired = payment.status === "EXPIRED" || (now !== null && new Date(payment.expiresAt).getTime() <= now);
   const busy = phase.kind === "busy" || phase.kind === "sent";
@@ -82,7 +88,13 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
       const res = await fetch(`/api/pay/${payment.id}/options?account=${publicKey.toBase58()}`, { cache: "no-store" });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? "Could not load your tokens.");
-      setOpts({ options: body.options, quoteTtlSeconds: body.quoteTtlSeconds, loadedAt: Date.now() });
+      setOpts({
+        options: body.options,
+        quoteTtlSeconds: body.quoteTtlSeconds,
+        loadedAt: Date.now(),
+        sponsored: !!body.sponsored,
+        setupFeeUsdc: body.setupFeeUsdc ?? "0",
+      });
       setSelected((cur) => {
         const ok = (body.options as PaymentOption[]).filter((o) => o.status === "ok");
         return ok.some((o) => o.mint === cur) ? cur : (ok[0]?.mint ?? null);
@@ -119,13 +131,29 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
       if (!res.ok) throw new Error(body.message ?? "Could not prepare the transaction.");
       const tx = VersionedTransaction.deserialize(base64ToBytes(body.transaction));
       setPhase({ kind: "busy", text: "Approve in your wallet…" });
-      const signature = await sendTransaction(tx, connection);
+      let signature: string;
+      if (signTransaction) {
+        // The wallet only signs; our server broadcasts. Needed when Meme Pay pays the network fee
+        // (the transaction then carries two signatures), and it uses our faster RPC either way.
+        const signed = await signTransaction(tx);
+        setPhase({ kind: "busy", text: "Sending…" });
+        const sent = await fetch(`/api/tx/${payment.id}/submit`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ transaction: bytesToBase64(signed.serialize()) }),
+        });
+        const sentBody = await sent.json();
+        if (!sent.ok) throw new Error(sentBody.message ?? "Could not send the transaction.");
+        signature = sentBody.signature;
+      } else {
+        signature = await sendTransaction(tx, connection);
+      }
       setPhase({ kind: "sent", signature });
     } catch (e) {
       setPhase({ kind: "error", text: (e as Error).message || "Payment was not sent." });
       loadOptions();
     }
-  }, [publicKey, choice, payment.id, sendTransaction, connection, loadOptions]);
+  }, [publicKey, choice, payment.id, sendTransaction, signTransaction, connection, loadOptions]);
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-4 p-4 pb-10">
@@ -207,6 +235,19 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
                   <span>Merchant receives</span>
                   <span className="font-medium">exactly {payment.amountUsdc} USDC</span>
                 </div>
+                <div className="flex justify-between">
+                  <span>Network fee</span>
+                  {opts?.sponsored ? (
+                    <span className="font-medium text-emerald-600">Free · paid by Meme Pay</span>
+                  ) : (
+                    <span className="text-zinc-500">a little SOL</span>
+                  )}
+                </div>
+                {opts?.sponsored && Number(opts.setupFeeUsdc) > 0 && (
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Includes a one-time {opts.setupFeeUsdc} USDC deposit for a new USDC account (first payment only).
+                  </p>
+                )}
                 {choice.mode === "ExactIn" && <p className="mt-1 text-xs text-zinc-500">Any extra USDC from the swap stays in your wallet.</p>}
                 {choice.route && choice.mode !== "Transfer" && <p className="mt-1 text-xs text-zinc-400">Route: {choice.route}</p>}
               </div>

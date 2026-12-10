@@ -80,8 +80,11 @@ export async function getPaymentOptions(p: {
   jupiter: JupiterClient;
   settings: SwapSettings;
   maxQuotes?: number;
+  /** USDC added on top of the bill (account rent repaid to the gas wallet when sponsored). */
+  extraUsdc?: bigint;
 }): Promise<{ options: PaymentOption[]; quotedAt: string; quoteTtlSeconds: number }> {
   const usdc = p.usdcMint.toBase58();
+  const total = p.amount + (p.extraUsdc ?? 0n);
   const payerUsdcAta = getAssociatedTokenAddressSync(p.usdcMint, p.payer, true);
   const [[lamports], [ataUsdc], tokens] = await Promise.all([
     p.chain.getLamports([p.payer]),
@@ -129,13 +132,13 @@ export async function getPaymentOptions(p: {
   const usdcEntry = byMint.get(usdc);
   if (usdcEntry) {
     const has = ataUsdc ?? usdcEntry.c.balance;
-    Object.assign(usdcEntry.o, has >= p.amount
-      ? { status: "ok", payAmount: formatUsdc(p.amount), maxPayAmount: formatUsdc(p.amount), priceImpact: 0, mode: "Transfer", route: "Direct USDC transfer" }
-      : { status: "insufficient", message: `Need ${formatUsdc(p.amount)} USDC` });
+    Object.assign(usdcEntry.o, has >= total
+      ? { status: "ok", payAmount: formatUsdc(total), maxPayAmount: formatUsdc(total), priceImpact: 0, mode: "Transfer", route: "Direct USDC transfer" }
+      : { status: "insufficient", message: `Need ${formatUsdc(total)} USDC` });
   }
 
   // Decide which tokens are worth quoting.
-  const neededUsd = Number(p.amount) / 1e6;
+  const neededUsd = Number(total) / 1e6;
   const toQuote: { o: PaymentOption; c: Candidate }[] = [];
   for (const entry of byMint.values()) {
     const { o } = entry;
@@ -161,7 +164,7 @@ export async function getPaymentOptions(p: {
         const r = await planSwap({
           inputMint: c.mint,
           usdcMint: usdc,
-          needed: p.amount,
+          needed: total,
           spendable: c.spendable,
           decimals: c.decimals,
           usdPrice: meta.get(c.mint)?.usdPrice ?? null,

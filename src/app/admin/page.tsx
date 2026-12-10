@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ADMIN_COOKIE, adminEnabled, verifyAdminSession } from "@/lib/admin";
 import { getAdminOverview, getAdminPayments } from "@/lib/adminData";
 import { getConfig } from "@/lib/config";
+import { createChainReader } from "@/lib/chain";
+import { gasWalletStatus } from "@/lib/gasWallet";
 import { explorerUrl, fmtDate, short, Stat, StatusBadge } from "@/components/ui";
 import { AdminLogin, AdminLogout } from "./AdminLogin";
 
@@ -24,7 +26,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   const sp = await searchParams;
   const { SOLANA_CLUSTER: cluster } = getConfig();
-  const [{ stats, merchants }, payments] = await Promise.all([getAdminOverview(), getAdminPayments(sp)]);
+  const [{ stats, merchants }, payments, gas] = await Promise.all([
+    getAdminOverview(),
+    getAdminPayments(sp),
+    gasWalletStatus(createChainReader()).catch((e) => ({ configured: false as const, error: `RPC error: ${(e as Error).message}` })),
+  ]);
   const href = (patch: Search) => {
     const next = { ...sp, ...patch };
     const qs = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as [string, string][]).toString();
@@ -48,6 +54,32 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <Stat label="Paid, last 24 h" value={`$${stats.paid24hVolume}`} sub={`${stats.paid24hCount} payments`} />
         <Stat label="Payments" value={stats.payments} sub={`${stats.PENDING} pending · ${stats.EXPIRED} expired`} />
         <Stat label="Merchants" value={stats.merchants} />
+      </section>
+
+      <section className={`rounded-2xl border p-4 ${gas.configured && gas.active ? "border-emerald-200 bg-emerald-50" : "border-amber-300 bg-amber-50"}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">Gas wallet (pays customers&apos; network fees)</h2>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${gas.configured && gas.active ? "bg-emerald-600 text-white" : "bg-amber-500 text-white"}`}>
+            {gas.configured && gas.active ? "Active: fees are free" : "Off: customers pay fees"}
+          </span>
+        </div>
+        {gas.configured ? (
+          <div className="mt-2 grid gap-1 text-sm sm:grid-cols-3">
+            <div>
+              Address:{" "}
+              <a href={explorerUrl("account", gas.address, cluster)} target="_blank" rel="noreferrer" className="font-mono hover:underline" title={gas.address}>
+                {short(gas.address, 6)}
+              </a>
+            </div>
+            <div>
+              SOL: <b className="tabular-nums">{gas.sol.toFixed(4)}</b>
+              {gas.sol < gas.minSol * 2 && <span className="ml-1 text-amber-700">(top up soon, pauses below {gas.minSol})</span>}
+            </div>
+            <div>USDC (rent repaid): <b className="tabular-nums">{gas.usdc === null ? "no account, run init" : gas.usdc.toFixed(2)}</b></div>
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-amber-800">Not set up: {gas.error}. See README, &quot;Gas wallet&quot;.</p>
+        )}
       </section>
 
       <section className="rounded-2xl border border-zinc-200 bg-white">

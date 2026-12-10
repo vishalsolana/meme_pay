@@ -8,7 +8,8 @@ import { NATIVE_SOL_MINT, type ChainReader } from "../chain";
 import { PaymentError } from "../errors";
 import { USDC_DECIMALS, formatUnits, formatUsdc } from "../amount";
 import { JupiterError, toInstruction, type JupiterClient } from "../jupiter";
-import { buildUsdcPaymentTx, priorityFeeLamports, TOKEN_ACCOUNT_RENT_LAMPORTS, type BuiltTransaction } from "./buildUsdcPayment";
+import { buildUsdcPaymentTx, priorityFeeLamports, rentRepayment, TOKEN_ACCOUNT_RENT_LAMPORTS, type BuiltTransaction } from "./buildUsdcPayment";
+import { BASE_FEE_LAMPORTS, cappedPriorityFee, rentInUsdc, sponsorAccountCreation, type SponsorInfo } from "./sponsorTx";
 import { MAX_ACCOUNTS_STEPS, planSwap, type SwapPlan } from "./swapPlan";
 import { getPaymentOptions, SOL_FEE_RESERVE_LAMPORTS, type SwapSettings } from "../paymentOptions";
 
@@ -19,7 +20,6 @@ export { MAX_ACCOUNTS_STEPS } from "./swapPlan";
 const EXTRA_COMPUTE_UNITS = 50_000;
 const DEFAULT_SWAP_COMPUTE_UNITS = 400_000;
 const MAX_COMPUTE_UNITS = 1_400_000;
-const BASE_FEE_LAMPORTS = 5_000;
 /** Slippage used only for the test swap that measures a route's real output. */
 const CALIBRATION_SLIPPAGE_BPS = 3_000;
 /** Ignore differences between quote and reality below 0.25%. */
@@ -39,6 +39,8 @@ export interface BuildPaymentParams {
   chain: ChainReader;
   jupiter: JupiterClient;
   settings: SwapSettings;
+  /** When set, Meme Pay's gas wallet pays the network fee (and fronts account rent, repaid in USDC). */
+  sponsor?: SponsorInfo;
 }
 
 export interface BuiltPayment extends BuiltTransaction {
@@ -54,7 +56,7 @@ export async function buildPaymentTx(p: BuildPaymentParams): Promise<BuiltPaymen
 
   if (!inputMint) {
     // Solana Pay QR scanned in a wallet: the wallet can't ask which token, so we choose.
-    const { options } = await getPaymentOptions({ ...p, maxQuotes: p.settings.maxTokensToQuote });
+    const { options } = await getPaymentOptions({ ...p, extraUsdc: await expectedSetupFee(p), maxQuotes: p.settings.maxTokensToQuote });
     const choice = options.find((o) => o.status === "ok");
     if (!choice) {
       throw new PaymentError(
@@ -98,13 +100,18 @@ async function buildSwapPaymentTx(p: BuildPaymentParams & { inputMint: string })
   if (spendable === 0n) throw new PaymentError("INSUFFICIENT_TOKEN", `This wallet has no ${symbol} to pay with.`);
 
   const createsMerchantAccount = merchantUsdc === null;
+  const sponsor = p.sponsor;
+  const feePayer = sponsor?.publicKey ?? p.payer;
+  // New token accounts: the merchant's USDC account, and the customer's (Jupiter's setup creates it).
+  const rentLamports = (createsMerchantAccount ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0) + (payerUsdc === null ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0);
+  const setupFeeUsdc = sponsor ? rentInUsdc(rentLamports, sponsor.solUsdPrice) : 0n;
 
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
     const makePlan = async (extraSlippageBps: number) => {
       const result = await planSwap({
         inputMint: p.inputMint,
         usdcMint: p.usdcMint.toBase58(),
-        needed: p.amount,
+        needed: p.amount + setupFeeUsdc,
         spendable,
         decimals,
         usdPrice: meta.get(p.inputMint)?.usdPrice ?? null,
@@ -135,39 +142,48 @@ async function buildSwapPaymentTx(p: BuildPaymentParams & { inputMint: string })
 
     const si = await p.jupiter.swapInstructions(plan.quote, p.payer);
     const computeUnits = Math.min(MAX_COMPUTE_UNITS, (si.computeUnitLimit ?? DEFAULT_SWAP_COMPUTE_UNITS) + EXTRA_COMPUTE_UNITS);
+    const priority = sponsor ? cappedPriorityFee(priorityFee, computeUnits, sponsor) : priorityFee;
 
-    // SOL the customer needs: network fee + rent for any new token accounts (+ the SOL being swapped).
-    const solNeeded =
-      BASE_FEE_LAMPORTS +
-      priorityFeeLamports(computeUnits, priorityFee) +
-      (createsMerchantAccount ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0) +
-      (payerUsdc === null ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0) +
-      (isSol ? Number(plan.maxIn) + TOKEN_ACCOUNT_RENT_LAMPORTS : 0);
+    // SOL the customer needs. Sponsored: none, unless paying with SOL itself (the SOL being swapped,
+    // plus a temporary wrapped-SOL account that is closed and refunded in the same transaction).
+    const solForSwap = isSol ? Number(plan.maxIn) + TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+    const solNeeded = sponsor
+      ? solForSwap
+      : BASE_FEE_LAMPORTS + priorityFeeLamports(computeUnits, priority) + rentLamports + solForSwap;
     if (payerLamports < solNeeded) {
-      throw new PaymentError("INSUFFICIENT_SOL", `Not enough SOL for network fees: need about ${(solNeeded / 1e9).toFixed(6)} SOL.`);
+      throw new PaymentError(
+        "INSUFFICIENT_SOL",
+        sponsor
+          ? `Not enough SOL: need about ${(solNeeded / 1e9).toFixed(6)} SOL.`
+          : `Not enough SOL for network fees: need about ${(solNeeded / 1e9).toFixed(6)} SOL.`,
+      );
     }
+
+    const setup = si.setupInstructions.map(toInstruction); // e.g. create the customer's USDC account, wrap SOL
+    if (sponsor) sponsorAccountCreation(setup, p.payer, sponsor.publicKey);
 
     // We set our own compute budget (Jupiter's covers only the swap), so its budget instructions are dropped.
     const ixs: TransactionInstruction[] = [
       ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnits }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFee }),
-      ...si.setupInstructions.map(toInstruction), // e.g. create the customer's USDC account, wrap SOL
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority }),
+      ...setup,
       toInstruction(si.swapInstruction), // token -> USDC into the customer's own USDC account
       ...(si.cleanupInstruction ? [toInstruction(si.cleanupInstruction)] : []), // e.g. unwrap leftover SOL
       ...si.otherInstructions.map(toInstruction),
     ];
     if (createsMerchantAccount) {
-      ixs.push(createAssociatedTokenAccountIdempotentInstruction(p.payer, merchantAta, p.merchant, p.usdcMint));
+      ixs.push(createAssociatedTokenAccountIdempotentInstruction(feePayer, merchantAta, p.merchant, p.usdcMint));
     }
     const transfer = createTransferCheckedInstruction(payerUsdcAta, p.usdcMint, merchantAta, p.payer, p.amount, USDC_DECIMALS);
     transfer.keys.push({ pubkey: p.reference, isSigner: false, isWritable: false });
     ixs.push(transfer);
+    if (sponsor && setupFeeUsdc > 0n) ixs.push(rentRepayment(payerUsdcAta, p.usdcMint, p.payer, sponsor, setupFeeUsdc));
 
     const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
       p.chain.getLookupTables(si.addressLookupTableAddresses),
       p.chain.getLatestBlockhash(),
     ]);
-    const message = new TransactionMessage({ payerKey: p.payer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message(lookupTables);
+    const message = new TransactionMessage({ payerKey: feePayer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message(lookupTables);
     const transaction = new VersionedTransaction(message);
 
     let size: number;
@@ -182,7 +198,9 @@ async function buildSwapPaymentTx(p: BuildPaymentParams & { inputMint: string })
       transaction,
       lastValidBlockHeight,
       createsMerchantAccount,
-      priorityFeeMicroLamports: priorityFee,
+      priorityFeeMicroLamports: priority,
+      sponsored: !!sponsor,
+      setupFeeUsdc,
       inputMint: p.inputMint,
       swap: { ...plan, inputSymbol: symbol, inputDecimals: decimals },
     };
@@ -210,14 +228,16 @@ async function measureHiddenLoss(
   if (!wide) return 0; // can't measure; the final transaction still enforces the minimum
   const si = await p.jupiter.swapInstructions(wide, p.payer);
   const [lookupTables, { blockhash }] = await Promise.all([p.chain.getLookupTables(si.addressLookupTableAddresses), p.chain.getLatestBlockhash()]);
+  const setup = si.setupInstructions.map(toInstruction);
+  if (p.sponsor) sponsorAccountCreation(setup, p.payer, p.sponsor.publicKey);
   const ixs = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_COMPUTE_UNITS }),
-    ...si.setupInstructions.map(toInstruction),
+    ...setup,
     toInstruction(si.swapInstruction),
     ...(si.cleanupInstruction ? [toInstruction(si.cleanupInstruction)] : []),
   ];
   const tx = new VersionedTransaction(
-    new TransactionMessage({ payerKey: p.payer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message(lookupTables),
+    new TransactionMessage({ payerKey: p.sponsor?.publicKey ?? p.payer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message(lookupTables),
   );
   const sim = await p.chain.simulateTokenAmounts(tx, [payerUsdcAta]);
   if (!sim.ok) return "unsellable";
@@ -241,4 +261,19 @@ function planError(reason: string, symbol: string, decimals: number, requiredIn?
     default:
       return new PaymentError("NO_ROUTE", `${symbol} can't be swapped to USDC right now.`);
   }
+}
+
+/**
+ * USDC the customer will repay for new token accounts if sponsored: the merchant's USDC account and their own.
+ * (If they pay with USDC their own account exists already, so the same number applies.)
+ * Used to price the token list; the builder recomputes it from the same chain state.
+ */
+export async function expectedSetupFee(p: { payer: PublicKey; merchant: PublicKey; usdcMint: PublicKey; chain: ChainReader; sponsor?: SponsorInfo }) {
+  if (!p.sponsor) return 0n;
+  const amounts = await p.chain.getTokenAmounts([
+    getAssociatedTokenAddressSync(p.usdcMint, p.payer, true),
+    getAssociatedTokenAddressSync(p.usdcMint, p.merchant, true),
+  ]);
+  const newAccounts = amounts.filter((a) => a === null).length;
+  return rentInUsdc(newAccounts * TOKEN_ACCOUNT_RENT_LAMPORTS, p.sponsor.solUsdPrice);
 }

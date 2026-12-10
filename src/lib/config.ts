@@ -22,6 +22,17 @@ const schema = z.object({
   MAX_TOKENS_TO_QUOTE: z.coerce.number().int().min(1).max(30).default(8),
   /** Expose POST /api/tx/[id]/simulate. Each call costs RPC credits, so off by default. */
   ENABLE_DRY_RUN_API: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  /**
+   * Gas wallet: Meme Pay's own keypair file (solana-keygen JSON) that pays network fees for customers.
+   * Empty = customers pay their own fees in SOL. Create it with `npm run gas-wallet -- create <path>`.
+   */
+  GAS_WALLET_KEYPAIR_PATH: z.string().default(""),
+  /** Below this balance (SOL) sponsoring pauses and customers pay their own fees. */
+  GAS_WALLET_MIN_SOL: z.coerce.number().nonnegative().default(0.02),
+  /** Most the gas wallet spends on one transaction's network fee, in lamports (priority fee is capped to fit). */
+  GAS_MAX_FEE_LAMPORTS: z.coerce.number().int().positive().default(100_000),
+  /** Sponsored transactions one customer wallet may request per 10 minutes. */
+  GAS_MAX_PER_WALLET: z.coerce.number().int().positive().default(10),
   /** Password for /admin. Leave empty to turn the admin panel off. At least 12 characters. */
   ADMIN_PASSWORD: z
     .string()

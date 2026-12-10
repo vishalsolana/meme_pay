@@ -21,6 +21,39 @@ A Solana payment app: the customer pays with a Solana token, and the merchant re
   empty turns `/admin` off). Login sets a signed, HttpOnly, SameSite=Strict cookie valid for 12 h; changing the
   password logs every admin session out; 5 wrong attempts lock that IP out for 15 minutes. Both pages are `noindex`.
 
+## Gas wallet: customers pay no network fee
+
+Meme Pay can pay the Solana network fee for every payment, so customers need **no SOL at all**: they pay
+with their meme token and that's it.
+
+- **How:** Meme Pay's own wallet (the *gas wallet*, a keypair file on the server, never a customer's key)
+  is the transaction's fee payer. The server signs as fee payer right after building the transaction;
+  that signature covers the exact message, so nobody can change the transaction and still use it. The
+  customer's wallet adds its signature (`signTransaction`) and the pay page sends it through
+  `POST /api/tx/<id>/submit`, which only relays transactions carrying this payment's reference.
+  Solana Pay wallets (QR scanned inside a wallet) get the same pre-signed transaction.
+- **Account rent is a deposit, not a fee.** If the merchant or the customer has never held USDC, a new
+  token account is needed (0.00204 SOL). The gas wallet funds it and the customer repays its value in USDC
+  inside the same transaction (shown on the pay page as a one-time deposit; it's the customer's/merchant's
+  account and is refundable when closed). Giving rent away would be abusable: anyone could open
+  accounts, close them and keep the SOL. Wrapped-SOL accounts (paying with SOL) stay customer-funded
+  because they're closed and refunded in the same transaction.
+- **Limits:** network fee per transaction capped at `GAS_MAX_FEE_LAMPORTS` (priority fee lowered to fit);
+  `GAS_MAX_PER_WALLET` sponsored transactions per customer per 10 minutes; below `GAS_WALLET_MIN_SOL`
+  sponsoring pauses and customers pay their own fees. A transaction that fails on-chain (rare: price
+  moved) still costs the gas wallet its fee; the relay's preflight check rejects most of these for free.
+- **Setup (on the server):**
+  ```bash
+  npm run gas-wallet -- create /root/memepay-gas-wallet.json   # prints the address; file is chmod 600
+  # add GAS_WALLET_KEYPAIR_PATH=/root/memepay-gas-wallet.json to .env, send 0.1-0.5 SOL to the address
+  npm run gas-wallet -- init                                   # opens its USDC account (once)
+  npm run gas-wallet -- status
+  ```
+  `/admin` shows the gas wallet's SOL and USDC balance and whether sponsoring is active.
+
+Simulated on mainnet with a funded stand-in fee payer: USDC (617 bytes), SOL (892), a pump.fun token via
+ExactIn (1201) and another long-tail token (1180) all succeed, including a new merchant account.
+
 ## Paying with any token (Step 2)
 
 1. The customer opens the payment page. Scanning the **phone camera QR** opens it inside Phantom.
@@ -154,6 +187,10 @@ npm run dev               # http://localhost:3200
 | `MAX_PRIORITY_FEE_MICROLAMPORTS` | Cap on the priority fee |
 | `PAYMENT_TTL_MINUTES` | How long a payment QR stays valid (default 15) |
 | `ENABLE_DRY_RUN_API` | Expose `POST /api/tx/<id>/simulate` (default `false`) |
+| `GAS_WALLET_KEYPAIR_PATH` | Meme Pay's gas wallet keypair file. Empty = customers pay fees in SOL |
+| `GAS_WALLET_MIN_SOL` | Pause sponsoring below this balance (default 0.02) |
+| `GAS_MAX_FEE_LAMPORTS` | Max network fee per sponsored transaction (default 100000 = 0.0001 SOL) |
+| `GAS_MAX_PER_WALLET` | Sponsored transactions per customer per 10 min (default 10) |
 | `ADMIN_PASSWORD` | Password for `/admin`, 12+ characters. Empty = admin off |
 | `JUPITER_API_URL` | Default `https://lite-api.jup.ag` (keyless). Use `https://api.jup.ag` together with `JUPITER_API_KEY` |
 | `JUPITER_API_KEY` | Optional, from portal.jup.ag; sent as `x-api-key` |
@@ -189,7 +226,7 @@ curl $APP_URL/api/merchants/me -H "authorization: Bearer <dashboardKey>"
 ## Tests
 
 ```bash
-npm test        # 63 unit tests; the chain, Jupiter and database are mocked
+npm test        # 75 unit tests; the chain, Jupiter and database are mocked
 npm run lint    # TypeScript check
 ```
 
@@ -198,6 +235,7 @@ The tests cover:
 - **Amount parsing.**
 - **Transaction builder:** instruction order, exact amount, reference attached read-only, a single signer, size under 1232 bytes, merchant account creation, insufficient USDC or SOL, bad input.
 - **Verifier:** accepts exact payments and overpayment; rejects underpayment, failed transactions, the wrong wallet, a fake mint, and a missing reference.
+- **Gas wallet:** fee payer and signatures, account funding rewritten to the gas wallet (but not wrapped SOL), rent repaid in USDC, zero-SOL customers, priority fee cap, low balance / missing USDC account / per-wallet limit.
 - **Admin auth:** wrong passwords, lockout, forged or expired sessions, password change, admin off.
 - **Jupiter client:** quote sharing, fallback to the public API when rate-limited, no caching of failures, token info cache.
 - **Solana Pay endpoint:** GET, POST and CORS; error messages; expired and already-paid payments.

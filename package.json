@@ -16,7 +16,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "dry-run": "tsx scripts/dry-run.mts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "gas-wallet": "tsx scripts/gas-wallet.mts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
