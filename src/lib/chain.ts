@@ -1,4 +1,4 @@
-import { AddressLookupTableAccount, Connection, PublicKey, type Commitment, type VersionedTransactionResponse } from "@solana/web3.js";
+import { AddressLookupTableAccount, Connection, PublicKey, type Commitment, type VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
 import { AccountLayout, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 export interface WalletToken {
@@ -24,6 +24,8 @@ export interface ChainReader {
   /** All non-empty SPL / Token-2022 balances of a wallet (not native SOL). */
   getWalletTokens(owner: PublicKey): Promise<WalletToken[]>;
   getLookupTables(addresses: string[]): Promise<AddressLookupTableAccount[]>;
+  /** Simulate (no signature, never sent) and return the token amounts of these accounts afterwards. */
+  simulateTokenAmounts(tx: VersionedTransaction, tokenAccounts: PublicKey[]): Promise<{ ok: boolean; amounts: (bigint | null)[] }>;
 }
 
 const COMMITMENT: Commitment = "confirmed";
@@ -92,6 +94,20 @@ export function createChainReader(conn: Connection = getConnection()): ChainRead
         }
       }
       return [...byMint.values()];
+    },
+
+    async simulateTokenAmounts(tx, tokenAccounts) {
+      const { value } = await conn.simulateTransaction(tx, {
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: COMMITMENT,
+        accounts: { encoding: "base64", addresses: tokenAccounts.map((a) => a.toBase58()) },
+      });
+      const amounts = (value.accounts ?? tokenAccounts.map(() => null)).map((a) => {
+        const data = a ? Buffer.from(a.data[0], "base64") : null;
+        return data && data.length >= AccountLayout.span ? AccountLayout.decode(data).amount : null;
+      });
+      return { ok: value.err === null, amounts };
     },
 
     async getLookupTables(addresses) {

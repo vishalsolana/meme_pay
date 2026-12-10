@@ -31,6 +31,11 @@ The **wallet scanner QR** (Solana Pay) works without our page. The wallet can't 
 1. **ExactOut** first: ask Jupiter for exactly the bill in USDC. The worst-case input is the quote's `otherAmountThreshold`.
 2. If there is no ExactOut route (common for pump.fun tokens still on the bonding curve), it uses **ExactIn + buffer**. It picks an input amount whose *minimum* output after slippage is at least the bill, adjusting the amount from Jupiter's own quotes (2–4 quotes). Any extra USDC stays in the customer's wallet.
 
+**Hidden pool fees.** Some pools pay out less than Jupiter quotes. For example, PumpSwap's `SellV2` delivered about 1% less for the OAI token, so a 1%-slippage swap always failed (Jupiter error 6001, SlippageToleranceExceeded). So for ExactIn routes, the server first **simulates the swap alone** (nothing is signed or sent) and measures the real USDC output:
+
+- If the output is short, it re-plans with that much extra slippage, so the guaranteed minimum is reachable and still covers the bill.
+- If the loss is over 10% (tax tokens), or the test sale fails (honeypots), the token is refused with a clear message.
+
 Either way, the merchant transfer is for **exactly** the bill. If the market moves beyond `SLIPPAGE_BPS`, the swap fails and the **whole transaction reverts**: the customer keeps their tokens, and the merchant never gets less.
 
 ### The swap transaction (`src/lib/tx/buildPayment.ts`)
@@ -55,6 +60,7 @@ It is a v0 transaction with Jupiter's address lookup tables. If it would exceed 
 | TRUMP, from the payment page in a browser | ExactOut | ✅ 1,114 bytes |
 | arc, AVA, XSPA (graduated pump.fun) | ExactOut | ✅ |
 | MOIN, HABIB (pump.fun, bonding curve) | **ExactIn fallback** | ✅ quote plan |
+| OAI (pump.fun → PumpSwap, Token-2022, 2-hop) | ExactIn + hidden-fee correction | ✅ 780 bytes |
 
 ## How a USDC payment works (Step 1)
 
@@ -167,7 +173,7 @@ curl $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>"
 ## Tests
 
 ```bash
-npm test        # 49 unit tests; the chain, Jupiter and database are mocked
+npm test        # 53 unit tests; the chain, Jupiter and database are mocked
 npm run lint    # TypeScript check
 ```
 

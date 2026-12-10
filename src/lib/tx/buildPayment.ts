@@ -20,6 +20,12 @@ const EXTRA_COMPUTE_UNITS = 50_000;
 const DEFAULT_SWAP_COMPUTE_UNITS = 400_000;
 const MAX_COMPUTE_UNITS = 1_400_000;
 const BASE_FEE_LAMPORTS = 5_000;
+/** Slippage used only for the test swap that measures a route's real output. */
+const CALIBRATION_SLIPPAGE_BPS = 3_000;
+/** Ignore differences between quote and reality below 0.25%. */
+const HIDDEN_LOSS_TOLERANCE = 0.0025;
+/** Refuse tokens whose real output is more than 10% below Jupiter's quote (tax tokens, broken pools). */
+const MAX_HIDDEN_LOSS = 0.1;
 
 export interface BuildPaymentParams {
   payer: PublicKey;
@@ -94,20 +100,38 @@ async function buildSwapPaymentTx(p: BuildPaymentParams & { inputMint: string })
   const createsMerchantAccount = merchantUsdc === null;
 
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
-    const result = await planSwap({
-      inputMint: p.inputMint,
-      usdcMint: p.usdcMint.toBase58(),
-      needed: p.amount,
-      spendable,
-      decimals,
-      usdPrice: meta.get(p.inputMint)?.usdPrice ?? null,
-      slippageBps: p.settings.slippageBps,
-      maxPriceImpact: p.settings.maxPriceImpact,
-      maxAccounts,
-      jupiter: p.jupiter,
-    });
-    if (!result.ok) throw planError(result.reason, symbol, decimals, result.requiredIn);
-    const plan = result.plan;
+    const makePlan = async (extraSlippageBps: number) => {
+      const result = await planSwap({
+        inputMint: p.inputMint,
+        usdcMint: p.usdcMint.toBase58(),
+        needed: p.amount,
+        spendable,
+        decimals,
+        usdPrice: meta.get(p.inputMint)?.usdPrice ?? null,
+        slippageBps: p.settings.slippageBps + extraSlippageBps,
+        maxPriceImpact: p.settings.maxPriceImpact,
+        maxAccounts,
+        jupiter: p.jupiter,
+      });
+      if (!result.ok) throw planError(result.reason, symbol, decimals, result.requiredIn);
+      return result.plan;
+    };
+    let plan = await makePlan(0);
+
+    // Some pools charge fees that Jupiter's quote doesn't include (seen with PumpSwap's SellV2: ~1%).
+    // For ExactIn routes we measure the real output with a test simulation and, if it's lower,
+    // re-plan with that much extra slippage so the guaranteed minimum still covers the payment.
+    if (plan.mode === "ExactIn") {
+      const loss = await measureHiddenLoss(p, plan.expectedIn, maxAccounts, payerUsdcAta, payerUsdc);
+      if (loss === "unsellable") throw new PaymentError("NO_ROUTE", `${symbol} can't be sold right now.`);
+      if (loss > MAX_HIDDEN_LOSS) {
+        throw new PaymentError(
+          "PRICE_IMPACT_TOO_HIGH",
+          `${symbol} loses about ${(loss * 100).toFixed(1)}% to fees when sold, so it can't be used.`,
+        );
+      }
+      if (loss > HIDDEN_LOSS_TOLERANCE) plan = await makePlan(Math.ceil(loss * 10_000) + 10);
+    }
 
     const si = await p.jupiter.swapInstructions(plan.quote, p.payer);
     const computeUnits = Math.min(MAX_COMPUTE_UNITS, (si.computeUnitLimit ?? DEFAULT_SWAP_COMPUTE_UNITS) + EXTRA_COMPUTE_UNITS);
@@ -165,6 +189,44 @@ async function buildSwapPaymentTx(p: BuildPaymentParams & { inputMint: string })
   }
 
   throw new PaymentError("TX_TOO_LARGE", `No route for ${symbol} is simple enough to fit in one transaction. Try another token.`);
+}
+
+/** Fraction by which the real swap output falls short of Jupiter's quote (0 if it doesn't), or "unsellable". */
+async function measureHiddenLoss(
+  p: BuildPaymentParams & { inputMint: string },
+  amountIn: bigint,
+  maxAccounts: number,
+  payerUsdcAta: PublicKey,
+  payerUsdcBefore: bigint | null,
+): Promise<number | "unsellable"> {
+  const wide = await p.jupiter.quote({
+    inputMint: p.inputMint,
+    outputMint: p.usdcMint.toBase58(),
+    amount: amountIn,
+    swapMode: "ExactIn",
+    slippageBps: CALIBRATION_SLIPPAGE_BPS,
+    maxAccounts,
+  });
+  if (!wide) return 0; // can't measure; the final transaction still enforces the minimum
+  const si = await p.jupiter.swapInstructions(wide, p.payer);
+  const [lookupTables, { blockhash }] = await Promise.all([p.chain.getLookupTables(si.addressLookupTableAddresses), p.chain.getLatestBlockhash()]);
+  const ixs = [
+    ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_COMPUTE_UNITS }),
+    ...si.setupInstructions.map(toInstruction),
+    toInstruction(si.swapInstruction),
+    ...(si.cleanupInstruction ? [toInstruction(si.cleanupInstruction)] : []),
+  ];
+  const tx = new VersionedTransaction(
+    new TransactionMessage({ payerKey: p.payer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message(lookupTables),
+  );
+  const sim = await p.chain.simulateTokenAmounts(tx, [payerUsdcAta]);
+  if (!sim.ok) return "unsellable";
+  const after = sim.amounts[0];
+  if (after === null) return 0;
+  const received = after - (payerUsdcBefore ?? 0n);
+  const quoted = BigInt(wide.outAmount);
+  if (quoted <= 0n || received >= quoted) return 0;
+  return Number(quoted - received) / Number(quoted);
 }
 
 function planError(reason: string, symbol: string, decimals: number, requiredIn?: bigint): PaymentError {

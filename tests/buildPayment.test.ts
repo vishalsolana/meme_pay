@@ -100,6 +100,50 @@ describe("buildPaymentTx with a swap", () => {
   });
 });
 
+describe("hidden pool fees (e.g. PumpSwap SellV2 delivers ~1% less than Jupiter quotes)", () => {
+  function hiddenFeeSetup(lossFraction: number | "fail") {
+    const payer = newKey();
+    const merchant = newKey();
+    const jup = mockJupiter({ rates: { [PUMP]: 0.0000016 }, exactOut: false, meta: { [PUMP]: { symbol: "OAI", usdPrice: 0.0000017 } } });
+    const chain = mockChain({
+      tokens: new Map([[ata(merchant).toBase58(), 0n]]),
+      lamports: new Map([[payer.toBase58(), 50_000_000]]),
+      wallet: [{ mint: PUMP, amount: 10n ** 15n, decimals: 6 }],
+      // The pool really pays out (1 - loss) of what the most recent quote promised.
+      simulate: async () => {
+        if (lossFraction === "fail") return { ok: false, amounts: [null] };
+        const q = jup.swapQuotes.at(-1)!;
+        return { ok: true, amounts: [BigInt(Math.floor(Number(q.outAmount) * (1 - lossFraction)))] };
+      },
+    });
+    return { payer, merchant, reference: newKey(), chain, usdcMint: USDC, amount: 200_000n, settings, inputMint: PUMP, jupiter: jup.client, jup };
+  }
+
+  it("measures the real output and widens slippage so the guaranteed minimum is actually reachable", async () => {
+    const s = hiddenFeeSetup(0.01);
+    const built = await buildPaymentTx(s);
+    const finalQuote = s.jup.swapQuotes.at(-1)!;
+    expect(finalQuote.slippageBps).toBeGreaterThan(100 + 100); // 1% normal + ~1% measured loss
+    const realOut = Math.floor(Number(finalQuote.outAmount) * 0.99);
+    expect(BigInt(finalQuote.otherAmountThreshold) <= BigInt(realOut)).toBe(true); // swap won't hit SlippageToleranceExceeded
+    expect(built.swap!.minOut >= 200_000n).toBe(true); // merchant still covered
+  });
+
+  it("does nothing extra when the pool delivers what Jupiter quoted", async () => {
+    const s = hiddenFeeSetup(0);
+    await buildPaymentTx(s);
+    expect(s.jup.swapQuotes.at(-1)!.slippageBps).toBe(100);
+  });
+
+  it("refuses tokens that lose more than 10% when sold (tax tokens)", async () => {
+    await expect(buildPaymentTx(hiddenFeeSetup(0.2))).rejects.toMatchObject({ code: "PRICE_IMPACT_TOO_HIGH", message: expect.stringMatching(/20\.0% to fees/) });
+  });
+
+  it("refuses tokens whose test sale fails (honeypots)", async () => {
+    await expect(buildPaymentTx(hiddenFeeSetup("fail"))).rejects.toMatchObject({ code: "NO_ROUTE", message: "OAI can't be sold right now." });
+  });
+});
+
 describe("buildPaymentTx automatic token choice (Solana Pay QR scanned in a wallet)", () => {
   it("uses plain USDC when the wallet has enough: no swap", async () => {
     const s = setup({ payerUsdc: 600_000n, wallet: [{ mint: USDC.toBase58(), amount: 600_000n, decimals: 6 }, { mint: BONK, amount: 10n ** 12n, decimals: 5 }] });

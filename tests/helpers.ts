@@ -9,7 +9,14 @@ export const ata = (owner: PublicKey, mint = USDC) => getAssociatedTokenAddressS
 
 /** In-memory chain: lamports per wallet, token amounts per token account. */
 export function mockChain(
-  state: { lamports?: Map<string, number>; tokens?: Map<string, bigint>; priorityFee?: number; wallet?: WalletToken[] } = {},
+  state: {
+    lamports?: Map<string, number>;
+    tokens?: Map<string, bigint>;
+    priorityFee?: number;
+    wallet?: WalletToken[];
+    /** Simulated token amounts after a test swap (default: unknown, so no calibration happens). */
+    simulate?: ChainReader["simulateTokenAmounts"];
+  } = {},
 ): ChainReader {
   const lamports = state.lamports ?? new Map();
   const tokens = state.tokens ?? new Map();
@@ -20,6 +27,7 @@ export function mockChain(
     getPriorityFee: async () => state.priorityFee ?? 10_000,
     getWalletTokens: async () => state.wallet ?? [],
     getLookupTables: async () => [],
+    simulateTokenAmounts: state.simulate ?? (async (_tx, accts) => ({ ok: true, amounts: accts.map(() => null) })),
   };
 }
 
@@ -36,6 +44,7 @@ export function mockJupiter(opts: {
   fail?: "quote" | "swap";
 } = {}) {
   const calls: QuoteParams[] = [];
+  const swapQuotes: JupiterQuote[] = [];
   const client: JupiterClient = {
     async quote(p) {
       calls.push(p);
@@ -53,7 +62,8 @@ export function mockJupiter(opts: {
       const out = BigInt(Math.floor(Number(p.amount) * rate));
       return { ...base, inAmount: p.amount.toString(), outAmount: out.toString(), otherAmountThreshold: BigInt(Math.floor(Number(out) * (1 - slip))).toString() } as JupiterQuote;
     },
-    async swapInstructions(_quote, user) {
+    async swapInstructions(quote, user) {
+      swapQuotes.push(quote);
       if (opts.fail === "swap") throw new (await import("@/lib/jupiter")).JupiterError("down");
       const ix = (programId: string, n: number) => ({
         programId,
@@ -74,7 +84,7 @@ export function mockJupiter(opts: {
       return new Map(mints.filter((m) => opts.meta?.[m]).map((m) => [m, { symbol: "?", name: "", icon: null, decimals: 6, usdPrice: null, ...opts.meta![m] }]));
     },
   };
-  return { client, calls };
+  return { client, calls, swapQuotes };
 }
 
 export const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
