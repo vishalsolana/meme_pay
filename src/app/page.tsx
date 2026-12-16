@@ -121,7 +121,7 @@ export default async function Home() {
 
         <nav className="relative mx-auto flex max-w-6xl items-center justify-between px-5 py-5">
           <Link href="/" className="flex items-center gap-2 font-semibold">
-            <img src="/icon.svg" alt="" className="h-8 w-8" />
+            <img src="/logo-192.png" alt="" className="h-10 w-10 drop-shadow-[0_0_12px_rgba(168,85,247,.45)]" />
             Meme Pay
           </Link>
           <div className="hidden items-center gap-7 text-sm text-zinc-400 md:flex">
@@ -365,7 +365,7 @@ export default async function Home() {
       <footer className="border-t border-white/10">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-zinc-500 md:flex-row">
           <div className="flex items-center gap-2">
-            <img src="/icon.svg" alt="" className="h-6 w-6" /> Meme Pay
+            <img src="/logo-192.png" alt="" className="h-7 w-7" /> Meme Pay
           </div>
           <div>Swaps routed by Jupiter · Built on Solana</div>
           <div className="flex items-center gap-4">

@@ -57,7 +57,7 @@ describe("Solana Pay transaction request API", () => {
     const res = await GET(new Request("http://x"), ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
-    expect(await res.json()).toEqual({ label: "Meme Pay · Chai Stall", icon: "https://pay.example.com/icon.svg" });
+    expect(await res.json()).toEqual({ label: "Meme Pay · Chai Stall", icon: "https://pay.example.com/logo.png" });
   });
 
   it("OPTIONS answers the CORS preflight", async () => {

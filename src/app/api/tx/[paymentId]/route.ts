@@ -20,7 +20,7 @@ export async function GET(_req: Request, { params }: Ctx) {
   try {
     const { paymentId } = await params;
     const payment = await getPaymentWithMerchant(paymentId);
-    return json({ label: `Meme Pay · ${payment.merchant.name}`, icon: `${getConfig().APP_URL}/icon.svg` }, 200, CORS_HEADERS);
+    return json({ label: `Meme Pay · ${payment.merchant.name}`, icon: `${getConfig().APP_URL}/logo.png` }, 200, CORS_HEADERS);
   } catch (e) {
     return errorResponse(e, CORS_HEADERS);
   }

@@ -30,7 +30,7 @@ export function AdminLogin() {
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center p-6">
       <form onSubmit={submit} className="flex flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-6">
         <div className="flex items-center gap-2">
-          <img src="/icon.svg" alt="" className="h-8 w-8" />
+          <img src="/logo-192.png" alt="" className="h-8 w-8" />
           <h1 className="text-lg font-semibold">Meme Pay admin</h1>
         </div>
         <label className="text-sm text-zinc-600" htmlFor="pw">Password</label>

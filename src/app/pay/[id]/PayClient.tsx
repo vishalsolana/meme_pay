@@ -158,7 +158,7 @@ export function PayClient({ initial, phantomQr, solanaPayQr }: { initial: Paymen
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-4 p-4 pb-10">
       <header className="flex items-center gap-3 pt-1">
-        <img src="/icon.svg" alt="" className="h-9 w-9" />
+        <img src="/logo-192.png" alt="" className="h-9 w-9" />
         <span className="text-lg font-semibold">Meme Pay</span>
       </header>
 

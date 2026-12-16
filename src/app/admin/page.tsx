@@ -45,7 +45,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
       <header className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <img src="/icon.svg" alt="" className="h-8 w-8" />
+          <img src="/logo-192.png" alt="" className="h-8 w-8" />
           <h1 className="text-xl font-semibold">Admin</h1>
           <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-xs text-zinc-600">{cluster}</span>
         </div>

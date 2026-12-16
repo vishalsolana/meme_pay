@@ -111,7 +111,7 @@ export function MerchantPanel({ cluster }: { cluster: string }) {
       <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/80 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <a href="/" className="flex items-center gap-2">
-            <img src="/icon.svg" alt="" className="h-8 w-8" />
+            <img src="/logo-192.png" alt="" className="h-8 w-8" />
             <span className="font-semibold">Meme Pay</span>
             <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">Merchant</span>
           </a>
