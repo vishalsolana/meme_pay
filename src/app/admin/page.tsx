@@ -6,7 +6,7 @@ import { getAdminOverview, getAdminPayments } from "@/lib/adminData";
 import { getConfig } from "@/lib/config";
 import { createChainReader } from "@/lib/chain";
 import { gasWalletStatus } from "@/lib/gasWallet";
-import { explorerUrl, fmtDate, short, Stat, StatusBadge } from "@/components/ui";
+import { explorerUrl, fmtDateIST, short, Stat, StatusBadge } from "@/components/ui";
 import { AdminLogin, AdminLogout } from "./AdminLogin";
 import { SettingsForm } from "./SettingsForm";
 import { getSiteSettings } from "@/lib/settings";
@@ -116,7 +116,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                   <td className="px-4 py-2 text-right tabular-nums">{m.payments}</td>
                   <td className="px-4 py-2 text-right tabular-nums">{m.paid}</td>
                   <td className="px-4 py-2 text-right tabular-nums">{m.volume}</td>
-                  <td className="px-4 py-2 text-zinc-500">{fmtDate(m.createdAt)}</td>
+                  <td className="px-4 py-2 text-zinc-500">{fmtDateIST(m.createdAt)}</td>
                 </tr>
               ))}
             </tbody>
@@ -171,7 +171,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
               )}
               {payments.map((p) => (
                 <tr key={p.id} className="border-t border-zinc-100">
-                  <td className="px-4 py-2 whitespace-nowrap text-zinc-500">{fmtDate(p.createdAt)}</td>
+                  <td className="px-4 py-2 whitespace-nowrap text-zinc-500">{fmtDateIST(p.createdAt)}</td>
                   <td className="px-4 py-2">{p.merchantName}</td>
                   <td className="max-w-48 truncate px-4 py-2 text-zinc-600">
                     <a href={`/pay/${p.id}`} target="_blank" rel="noreferrer" className="hover:underline">{p.label ?? p.id}</a>

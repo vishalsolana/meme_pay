@@ -295,7 +295,7 @@ function CreateShop({ wallet, first, onCreated, onCancel }: { wallet: string; fi
         value={name}
         onChange={(e) => setName(e.target.value)}
         maxLength={80}
-        placeholder="e.g. Chai Point"
+        placeholder="e.g. Joe's Coffee"
         autoFocus
         className="w-full rounded-2xl border border-zinc-300 px-4 py-3 text-lg outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100"
       />

@@ -34,7 +34,7 @@ export function PhoneDemo() {
         <div className="mx-auto mb-2 h-5 w-24 rounded-full bg-black" />
         <div className="min-h-[470px] rounded-[2rem] bg-zinc-50 p-4 text-zinc-900">
           <div className="text-xs text-zinc-500">Pay to</div>
-          <div className="font-semibold">Chai Point</div>
+          <div className="font-semibold">Joe's Coffee</div>
           <div className="mt-2 text-3xl font-bold tabular-nums">
             5.00 <span className="text-base font-medium text-zinc-500">USDC</span>
           </div>

@@ -280,7 +280,7 @@ export default async function Home() {
             </div>
             <div className="mt-4 space-y-2">
               {[
-                ["Masala chai ×2", "2.50", "Paid", "via BONK"],
+                ["Iced latte ×2", "11.50", "Paid", "via BONK"],
                 ["Order #1042", "18.00", "Paid", "via SOL"],
                 ["Sticker pack", "5.00", "Pending", ""],
                 ["Hoodie", "42.00", "Paid", "via WIF"],

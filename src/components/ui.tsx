@@ -33,6 +33,22 @@ export function Stat({ label, value, sub }: { label: string; value: string | num
   );
 }
 
+/** Admin panel times: always Indian Standard Time, whatever the server's time zone. */
+export function fmtDateIST(iso: string | Date | null) {
+  if (!iso) return "—";
+  return (
+    new Date(iso).toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "Asia/Kolkata",
+    }) + " IST"
+  );
+}
+
 export function fmtDate(iso: string | null) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";

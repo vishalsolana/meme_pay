@@ -14,7 +14,7 @@ const payment = {
   reference: reference.toBase58(),
   status: "PENDING",
   expiresAt: new Date(Date.now() + 60_000),
-  merchant: { name: "Chai Stall", wallet: merchant.toBase58() },
+  merchant: { name: "Corner Coffee", wallet: merchant.toBase58() },
 };
 
 vi.mock("@/lib/payments", async (orig) => {
@@ -57,7 +57,7 @@ describe("Solana Pay transaction request API", () => {
     const res = await GET(new Request("http://x"), ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
-    expect(await res.json()).toEqual({ label: "Meme Pay · Chai Stall", icon: "https://pay.example.com/logo.png" });
+    expect(await res.json()).toEqual({ label: "Meme Pay · Corner Coffee", icon: "https://pay.example.com/logo.png" });
   });
 
   it("OPTIONS answers the CORS preflight", async () => {
@@ -70,7 +70,7 @@ describe("Solana Pay transaction request API", () => {
     const res = await post({ account: payer.toBase58() });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.message).toBe("Pay 2.50 USDC to Chai Stall");
+    expect(body.message).toBe("Pay 2.50 USDC to Corner Coffee");
 
     const tx = VersionedTransaction.deserialize(Buffer.from(body.transaction, "base64"));
     expect(tx.version).toBe(0);
@@ -86,7 +86,7 @@ describe("Solana Pay transaction request API", () => {
     const res = await post({ account: payer.toBase58() }, `?mint=${BONK}`);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.message).toMatch(/^Pay 2.50 USDC to Chai Stall with ~[\d,]+ Bonk$/);
+    expect(body.message).toMatch(/^Pay 2.50 USDC to Corner Coffee with ~[\d,]+ Bonk$/);
     const msg = TransactionMessage.decompile(VersionedTransaction.deserialize(Buffer.from(body.transaction, "base64")).message);
     expect(msg.instructions.map((i) => i.programId.toBase58())).toContain(JUPITER_PROGRAM);
     const transfer = decodeTransferCheckedInstruction(msg.instructions.at(-1)!);

@@ -217,7 +217,7 @@ Merchants sign up and sign in with their wallet in `/merchant`. Creating a shop 
 ```bash
 # Create a payment (USD for now, 1 USD = 1 USDC)
 curl -X POST $APP_URL/api/payments -H "authorization: Bearer <dashboardKey>" \
-  -H 'content-type: application/json' -d '{"amount":"0.50","label":"1 masala chai"}'
+  -H 'content-type: application/json' -d '{"amount":"0.50","label":"1 iced latte"}'
 #  → payment.payUrl (open on a phone), payment.solanaPayUrl (QR content)
 
 # Status (public, verifies on-chain before saying PAID)
